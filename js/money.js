@@ -1,4 +1,4 @@
-// Money bar on the Sell screen (today's cash / card takings + drawer and bank balances)
+// Money bar on the Sell screen (today's cash / card takings; drawer and bank balances are only in Settings, behind a PIN)
 // and the money moves behind it: Talabat money received, bank deposits and withdrawals.
 import { S, requireAdmin } from './ctx.js';
 import { fmt, esc, uid, bizDay, parseOMR } from './util.js';
@@ -20,16 +20,16 @@ async function figures() {
   return { ledger, b: balances({ orders, purchases, ledger, shift: S.shift, settings: S.settings, today: bizDay() }) };
 }
 
+/** Cash expected in the drawer (null without a shift) and the calculated bank balance — shown in Settings only. */
+export async function currentBalances() { const { b } = await figures(); return { drawer: b.drawer, bank: b.bank }; }
+
 export async function drawMoneyBar(el) {
   const { b } = await figures();
   if (!el.isConnected) return;
   const chip = (id, label, v, cls = '') => `<span class="mb-chip ${cls}" id="${id}"><small>${label}</small><b>${fmt(v)}</b></span>`;
   el.innerHTML = `<div class="mb-group" aria-label="Today's sales">
       ${chip('mb-cash', 'Cash', b.today.cash)}${chip('mb-card', 'Card', b.today.card)}</div>
-    <div class="mb-group mb-bal" aria-label="Balances">
-      ${b.drawer == null ? '<span class="mb-chip muted"><small>Drawer</small><b>No shift</b></span>' : chip('mb-drawer', 'In drawer', b.drawer, b.drawer < 0 ? 'neg' : '')}
-      ${chip('mb-bank', 'Bank', b.bank, b.bank < 0 ? 'neg' : '')}
-      <button class="btn small gold" id="mb-money">± Money</button></div>`;
+    <div class="mb-group"><button class="btn small gold" id="mb-money">± Money</button></div>`;
   el.querySelector('#mb-money').onclick = moneyMenu;
 }
 

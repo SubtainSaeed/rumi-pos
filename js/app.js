@@ -64,7 +64,7 @@ function showLogin() {
     S.user = getStaff().find(x => x.id === st.id);
     sessionStorage.setItem('rumi.session', S.user.id);
     await enter();
-    if (!S.shift) openShiftDialog();
+    if (!S.shift && !isAdmin()) openShiftDialog(); // admins only look in; the cashier opens the shift with the real cash float
   };
 }
 

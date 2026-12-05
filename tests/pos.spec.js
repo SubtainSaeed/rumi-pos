@@ -13,6 +13,8 @@ async function pin(page, digits) {
   for (const d of digits) await m.locator(`.key[data-k="${d}"]`).click();
   await m.locator('.pin-ok').click();
 }
+// admins are not asked for a shift at login: open it from the shift pill
+async function openShiftNow(page) { await page.evaluate(() => { import('/js/shift.js').then(m => m.openShiftDialog()); }); await expect(top(page)).toContainText('Open shift'); }
 async function modalButton(page, name) { await top(page).locator('.modal-foot button', { hasText: name }).click(); }
 const exact = s => new RegExp('^' + s.replace(/[()]/g, '\\$&') + '$');
 async function addSimple(page, name) { await page.locator('.tile-name', { hasText: exact(name) }).click(); }
@@ -32,6 +34,9 @@ test('a full day at RUMI Café', async ({ page }) => {
     await expect(page.locator('#toast')).toContainText('other than 1234');
     await pin(page, '2580');
     await pin(page, '2580');
+    await expect(page.locator('#user-chip')).toBeVisible();
+    await expect(page.locator('.modal-back')).toHaveCount(0); // an admin is not asked to open a shift
+    await openShiftNow(page);
     await expect(top(page)).toContainText('Open shift');
     await top(page).locator('input[name=float]').fill('20.000');
     await modalButton(page, 'Open shift');
@@ -256,6 +261,7 @@ test('purchases: drawer pay-out, custom heads, profit and void', async ({ page }
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   await page.locator('.nav [data-v=purchases]').click();
@@ -324,6 +330,7 @@ test('cloud sync: offline queue, retry, idempotent push, bad record isolated', a
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('10.000');
   await modalButton(page, 'Open shift');
   await addSimple(page, 'Water');
@@ -448,6 +455,7 @@ test('QR order: cashier accepts → kitchen ticket → paid at car → closed on
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('10.000');
   await modalButton(page, 'Open shift');
   await page.locator('.nav [data-v=settings]').click();
@@ -569,6 +577,7 @@ test('restore drill: laptop backup restores into the POS with matching figures',
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('0');
   await modalButton(page, 'Open shift');
   await page.locator('.nav [data-v=settings]').click();
@@ -649,11 +658,18 @@ test('money: transfer payment, Talabat received, deposit, balances and no duplic
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   const bar = id => page.locator(`#${id} b`);
-  await expect(bar('mb-drawer')).toHaveText('OMR 20.000');
-  await expect(bar('mb-bank')).toHaveText('OMR 0.000');
+  // drawer and bank balances are not on the till screen; Settings shows them after the PIN
+  await expect(page.locator('#mb-drawer, #mb-bank')).toHaveCount(0);
+  const bal = async () => {
+    await page.locator('.nav [data-v=settings]').click(); await page.locator('#bal-show').click(); await pin(page, '2580');
+    const r = { drawer: await page.locator('#bal-drawer').textContent(), bank: await page.locator('#bal-bank').textContent() };
+    await page.locator('.nav [data-v=sell]').click(); return r;
+  };
+  expect(await bal()).toEqual({ drawer: 'OMR 20.000', bank: 'OMR 0.000' });
 
   await test.step('online bank transfer payment', async () => {
     await addSimple(page, 'Kinza (any flavour)');
@@ -663,22 +679,20 @@ test('money: transfer payment, Talabat received, deposit, balances and no duplic
     await top(page).locator('#pay-go').dblclick(); // a double tap records one sale only
     await expect(top(page)).toContainText('Transfer');
     await modalButton(page, 'New order');
-    await expect(page.locator('#mb-transfer, #mb-talabat, #mb-due')).toHaveCount(0); // bar shows cash, card, drawer, bank only
+    await expect(page.locator('#mb-transfer, #mb-talabat, #mb-due, #mb-drawer, #mb-bank')).toHaveCount(0); // bar shows today's cash and card only
     await expect(bar('mb-cash')).toHaveText('OMR 0.000');
-    await expect(bar('mb-bank')).toHaveText('OMR 0.300');
-    await expect(bar('mb-drawer')).toHaveText('OMR 20.000');
+    expect(await bal()).toEqual({ drawer: 'OMR 20.000', bank: 'OMR 0.300' });
   });
 
   await test.step('deposit cash to bank; duplicate warning; cannot deposit more than the drawer', async () => {
     const deposit = async amt => { await page.locator('#mb-money').click(); await top(page).locator('[data-k=deposit]').click();
       await top(page).locator('input[name=amount]').fill(amt); await modalButton(page, 'Save'); };
     await deposit('5.000');
-    await expect(bar('mb-drawer')).toHaveText('OMR 15.000');
-    await expect(bar('mb-bank')).toHaveText('OMR 5.300');
+    expect(await bal()).toEqual({ drawer: 'OMR 15.000', bank: 'OMR 5.300' });
     await deposit('5.000');
     await expect(top(page)).toContainText('Possible duplicate');
     await modalButton(page, 'Cancel');
-    await expect(bar('mb-drawer')).toHaveText('OMR 15.000');
+    expect((await bal()).drawer).toBe('OMR 15.000');
     await deposit('50.000');
     await expect(top(page).locator('.form-error')).toContainText('Only OMR 15.000');
     await modalButton(page, 'Cancel');
@@ -688,8 +702,8 @@ test('money: transfer payment, Talabat received, deposit, balances and no duplic
     await page.locator('#mb-money').click(); await top(page).locator('[data-k=talabat_settle]').click();
     await expect(top(page).locator('input')).toHaveCount(1); // nothing to fill but the amount
     await top(page).locator('input[name=amount]').fill('11.000'); await modalButton(page, 'Save');
-    await expect(bar('mb-bank')).toHaveText('OMR 16.300');
     await expect(page.locator('#mb-money')).toBeVisible();
+    expect((await bal()).bank).toBe('OMR 16.300');
   });
 
   await test.step('shift and settings', async () => {
@@ -726,6 +740,7 @@ test('a till that is not connected to the cloud stays responsive (no sync loop)'
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   await addSimple(page, 'Kinza (any flavour)');
@@ -743,6 +758,7 @@ test('staff: super admin manages admins, and every change shows who did it in Ac
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   const settings = () => page.locator('.nav [data-v=settings]').click();
@@ -903,6 +919,7 @@ test('purchase receipt photo: attached at entry, shrunk, shown, uploaded once to
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   // a big phone-camera sized photo
@@ -949,6 +966,7 @@ test('purchase without a photo can get one later; a non-photo file is refused', 
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
   await page.locator('.nav [data-v=purchases]').click();
@@ -974,6 +992,7 @@ test('go-live: test data removed, Pralix 1–5 Dec loaded with its purchase head
   await page.goto('/');
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('10.000');
   await modalButton(page, 'Open shift');
   // test data: a voided order and a purchase made while trying the app
@@ -1037,6 +1056,7 @@ test('second device: joining the café cloud takes its staff, menu and settings,
   await expect(page.locator('.staff-tile')).toHaveCount(1);
   await page.locator('.staff-tile').first().click();
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await openShiftNow(page);
   await top(page).locator('input[name=float]').fill('0.000');
   await modalButton(page, 'Open shift');
   await page.locator('.nav [data-v=settings]').click();
@@ -1063,4 +1083,22 @@ test('second device: joining the café cloud takes its staff, menu and settings,
   await page.evaluate(async () => { const c = JSON.parse(localStorage.getItem('rumi.cloud')); c.cfgPulledAt = 0; localStorage.setItem('rumi.cloud', JSON.stringify(c)); (await import('/js/sync.js')).syncNow(); });
   await expect.poll(() => page.evaluate(async () => (await import('/js/store.js')).getStaff().map(s => s.name).join())).toBe('subtain,saud,tayyab');
   expect(pushed).not.toContain('push_config');
+});
+
+test('login: a cashier is asked to open the shift, admins are not', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await expect(page.locator('#shift-pill')).toHaveText('No shift');
+  await expect(page.locator('.modal-back')).toHaveCount(0);
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#staff-add').click();
+  await top(page).locator('input[name=name]').fill('Tayyab');
+  await top(page).locator('select[name=role]').selectOption('cashier');
+  await modalButton(page, 'Save');
+  await pin(page, '3690'); await pin(page, '3690');
+  await page.locator('#user-chip').click(); await top(page).locator('[data-a=lock]').click();
+  await page.locator('.staff-tile', { hasText: 'Tayyab' }).click(); await pin(page, '3690');
+  await pin(page, '3691'); await pin(page, '3691'); // first login: own new PIN
+  await expect(top(page)).toContainText('Open shift');
 });

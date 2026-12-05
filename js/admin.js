@@ -1,5 +1,6 @@
 // Admin: menu manager and settings (café info, VAT, staff, backup, reset).
-import { S, reloadConfig, isSuper, ADMIN_ROLES } from './ctx.js';
+import { S, reloadConfig, isSuper, ADMIN_ROLES, checkPin } from './ctx.js';
+import { currentBalances } from './money.js';
 import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, bizDay, fmtDateTime, ROLE_LABEL } from './util.js';
 import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
@@ -166,6 +167,9 @@ export function renderSettings(root) {
   const s = S.settings, staff = getStaff();
   root.innerHTML = `<div class="page"><h1>Settings</h1>
     <div class="settings-grid">
+    <div class="card" id="bal-card"><h2>Cash &amp; bank balance</h2>
+      <p class="muted">Hidden from the till screen because other staff use the tablet.</p>
+      <div id="bal-body"><button class="btn primary" id="bal-show">Show balances (PIN)</button></div></div>
     <form class="card form" id="cafe-form"><h2>Café &amp; receipt</h2>
       ${fieldHtml({ name: 'cafeName', label: 'Café name', value: s.cafeName })}
       ${fieldHtml({ name: 'address', label: 'Address', value: s.address })}
@@ -286,6 +290,15 @@ export function renderSettings(root) {
     try { await goLive(S.user); toast('Test data removed, Pralix data loaded'); setTimeout(() => location.reload(), 800); }
     catch (err) { toast(err.message || 'Could not finish', 'err'); }
   });
+  $('#bal-show', root).onclick = async () => {
+    const p = await pinPrompt('Show balances', 'Enter your PIN'); if (!p) return;
+    if (!(await checkPin(S.user, p))) return;
+    const b = await currentBalances(), body = $('#bal-body', root); if (!body) return;
+    const chip = (id, label, v) => `<div class="kpi ${v < 0 ? 'bad' : ''}"><span>${label}</span><b id="${id}">${v == null ? 'No shift open' : fmt(v)}</b></div>`;
+    body.innerHTML = `<div class="kpis">${chip('bal-drawer', 'Cash in drawer', b.drawer)}${chip('bal-bank', 'Bank balance', b.bank)}</div>
+      <button class="btn ghost small" id="bal-hide">Hide</button>`;
+    $('#bal-hide', root).onclick = () => renderSettings(root);
+  };
   $('#bk-import', root).onchange = async e => {
     const file = e.target.files[0]; e.target.value = ''; if (!file) return;
     if (!(await confirmDialog('Restore backup?', `Replace ALL data on this device with “${file.name}”?`, 'Restore', true))) return;
