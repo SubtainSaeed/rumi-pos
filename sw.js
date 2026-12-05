@@ -1,5 +1,5 @@
 // Offline support: precache the app shell, cache Google Fonts on first use.
-const VERSION = 'rumi-pos-v9';
+const VERSION = 'rumi-pos-v10';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ctx.js', 'js/util.js', 'js/store.js', 'js/defaults.js', 'js/calc.js', 'js/ui.js',
@@ -23,7 +23,8 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin === location.origin) {
     // network first so updates arrive when online; cache when offline
-    e.respondWith(fetch(req).then(res => {
+    // no-cache: always revalidate with the server (304 when unchanged), so a fix is never hidden by the browser's 10-min HTTP cache
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
