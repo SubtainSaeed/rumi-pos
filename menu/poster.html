@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+  <title>RUMI Café — QR poster</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #ddd; font-family: "Segoe UI", Tahoma, sans-serif; }
+    .sheet { width: 210mm; height: 297mm; margin: 10px auto; background: #2A0B3A; color: #FBF8F3; display: flex; flex-direction: column;
+      align-items: center; justify-content: space-between; padding: 18mm 16mm; text-align: center; border: 6mm solid #2A0B3A; outline: 1.5mm solid #B48A3C; outline-offset: -9mm; }
+    .logo { width: 120mm; }
+    h1 { font-size: 26pt; margin: 4mm 0 0; color: #F3C77A; }
+    h2 { font-size: 17pt; margin: 1mm 0 0; font-weight: 500; direction: ltr; }
+    .qr { background: #fff; padding: 6mm; border-radius: 6mm; width: 120mm; height: 120mm; }
+    .qr img { width: 100%; height: 100%; }
+    .steps { font-size: 14pt; line-height: 1.6; }
+    .steps .en { direction: ltr; font-size: 12pt; opacity: .85; }
+    .foot { font-size: 11pt; color: #F3C77A; direction: ltr; }
+    .no-print { text-align: center; margin: 10px; }
+    @media print { body { background: none; } .sheet { margin: 0; } .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="no-print"><button id="print">Print / اطبع</button></div>
+  <div class="sheet">
+    <img class="logo" src="assets/images/logo.webp" alt="RUMI Café" />
+    <div><h1>اطلب من سيارتك</h1><h2>Order from your car</h2></div>
+    <div class="qr"><img src="assets/menu-qr.svg" alt="QR code to the RUMI Café menu" /></div>
+    <div class="steps">
+      <div>١. امسح الرمز &nbsp; ٢. اختر طلبك &nbsp; ٣. اكتب اسمك ورقم سيارتك</div>
+      <div class="en">1. Scan &nbsp; 2. Choose &nbsp; 3. Add your name &amp; car plate — we bring it to you</div>
+    </div>
+    <div class="foot">☎ 98183175 · @rumi_cafee · Mawaleh South Marina, Yaqoot Building, Seeb</div>
+  </div>
+  <script src="js/poster.js"></script>
+</body>
+</html>

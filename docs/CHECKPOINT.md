@@ -9,7 +9,7 @@ Rollback: `git checkout cp0-local-only` = v1 local-only POS (live on GitHub Page
 | 2 | Supabase schema/RLS/RPC/audit in `supabase/migrations`; `supabase/run-tests.sh` (54 checks pass) | done (tag cp2) |
 | 3 | Purchases (`js/purchases.js`, IDB v2 store): heads, suppliers, invoices, till pay-outs in shift expected cash, expenses+profit in reports; 4 Playwright tests pass | done (tag cp3) |
 | 4 | Sync (`js/sync.js`): IDB outbox (v3) → push_config then sync_push in 200-record batches, per-record fallback isolates bad rows, 401 refresh, Settings→Cloud sync; mocked-server test passes. Pull = CP6 | done (tag cp4) |
-| 5 | QR menu (`menu/`) from artifact cd1e1ab2…, AR default/EN, order RPC, QR poster | todo |
+| 5 | QR menu `menu/` (artifact cd1e1ab2 files+photos, ids aligned to POS), AR default/EN, sauces/meal options, live price+sold-out from public_menu, place_online_order + status poll, PDPL consent; `menu/poster.html` A4 QR (`py ops/make_menu_qr.py <url>` regenerates); `menu/js/config.js` gets URL+anon key at CP9 | done (tag cp5) |
 | 6 | Owner dashboard, kitchen role, online-order acceptance | todo |
 | 7 | Laptop backup (`ops/backup`): DPAPI, AES, 6h task, 365d, Telegram, restore drill | todo |
 | 8 | Historical import CSV/XLSX | blocked: need old POS export file |

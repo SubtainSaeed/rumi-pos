@@ -368,3 +368,58 @@ test('cloud sync: offline queue, retry, idempotent push, bad record isolated', a
   await expect(page.locator('#sy-pending')).toHaveText('0');
   expect(server.orders.size).toBe(before);
 });
+
+test('QR menu: Arabic default, English toggle, sauce required, order placed and accepted', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let placed = null, status = 'pending';
+  await page.route('**/menu/js/config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'var RUMI_CLOUD = { url: "https://demo.supabase.co", anonKey: "anon" };' }));
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url();
+    if (u.includes('/public_menu')) return r.fulfill({ json: [
+      { id: 'rumi-classic', name_en: 'Rumi Classic', name_ar: '', price: 1900, sold_out: false, mod_groups: ['meal', 'sauce'] },
+      { id: 'water', name_en: 'Water', name_ar: '', price: 100, sold_out: true, mod_groups: [] }] });
+    if (u.includes('/public_modifiers')) return r.fulfill({ json: [] });
+    if (u.endsWith('/rpc/place_online_order')) { placed = r.request().postDataJSON().p; return r.fulfill({ json: { id: '11111111-1111-4111-8111-111111111111', code: 42, total: 2400 } }); }
+    if (u.endsWith('/rpc/online_order_status')) return r.fulfill({ json: { status, code: 42, total: 2400 } });
+    return r.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('/menu/');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.locator('#menuGrid .card')).toHaveCount(2); // only items live on the POS menu
+  await expect(page.locator('#menuGrid')).toContainText('رومي كلاسيك');
+  await expect(page.locator('#menuGrid')).toContainText('ر.ع 1.900'); // live price wins
+  await expect(page.locator('#menuGrid .card.sold-out .add-btn')).toBeDisabled();
+  await page.screenshot({ path: path.join(shots, '7-qr-menu-ar.png') });
+  await page.locator('#langBtn').click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await expect(page.locator('#menuGrid')).toContainText('Rumi Classic');
+
+  await page.locator('#menuGrid .card', { hasText: 'Rumi Classic' }).locator('.add-btn').click();
+  await page.locator('#modalAdd').click();
+  await expect(page.locator('#toast')).toContainText('Please choose');
+  await page.locator('.mod-opt', { hasText: 'Spicy Chipotle' }).click();
+  await page.locator('.mod-opt', { hasText: 'Meal with Kinza Cola Zero' }).click();
+  await expect(page.locator('#modalPrice')).toHaveText('OMR 2.400');
+  await page.locator('#modalAdd').click();
+  await expect(page.locator('#fabCount')).toHaveText('1');
+  await page.locator('#fabCart').click();
+  await expect(page.locator('#cartTotal')).toHaveText('OMR 2.400');
+  await page.locator('#firstName').fill('Ahmed');
+  await page.locator('#lastName').fill('Al Balushi');
+  await page.locator('#phone').fill('123');
+  await page.locator('#carPlate').fill('12345 AB');
+  await page.locator('#placeBtn').click();
+  await expect(page.locator('#formErr')).toContainText('valid Oman mobile');
+  await page.locator('#phone').fill('+968 9123 4567');
+  await page.locator('#placeBtn').click();
+  await expect(page.locator('#formErr')).toContainText('agree');
+  await page.locator('#consent').check();
+  await page.screenshot({ path: path.join(shots, '8-qr-checkout.png') });
+  await page.locator('#placeBtn').click();
+  await expect(page.locator('#stCode')).toHaveText('42');
+  await expect(page.locator('#stTitle')).toHaveText('Order received');
+  expect(placed).toMatchObject({ firstName: 'Ahmed', lastName: 'Al Balushi', phone: '91234567', carPlate: '12345 AB', consent: true, lang: 'en',
+    lines: [{ itemId: 'rumi-classic', qty: 1, mods: ['meal-1', 'sauce-chip'] }] });
+  status = 'accepted';
+  await expect(page.locator('#stTitle')).toHaveText('Order accepted', { timeout: 8000 });
+});
