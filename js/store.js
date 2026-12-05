@@ -1,0 +1,110 @@
+// Persistence: settings / staff / menu in localStorage, orders / shifts in IndexedDB.
+import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN } from './defaults.js';
+import { hashPin, dayKey } from './util.js';
+
+const LS = {
+  settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter',
+};
+const read = (k, fallback) => {
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+};
+const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+export const getSettings = () => ({ ...DEFAULT_SETTINGS, ...read(LS.settings, {}) });
+export const saveSettings = s => write(LS.settings, s);
+export const getMenu = () => read(LS.menu, null) || defaultMenu();
+export const saveMenu = m => write(LS.menu, m);
+export const getStaff = () => read(LS.staff, []);
+export const saveStaff = s => write(LS.staff, s);
+
+export async function ensureSeed() {
+  if (!localStorage.getItem(LS.menu)) saveMenu(defaultMenu());
+  if (getStaff().length === 0) {
+    const { pin, ...rest } = DEFAULT_ADMIN;
+    saveStaff([{ ...rest, pinHash: await hashPin(pin) }]);
+  }
+}
+
+/** Daily order number: resets to 1 each calendar day. */
+export function nextOrderNo() {
+  const today = dayKey();
+  const c = read(LS.counter, { day: today, n: 0 });
+  const n = c.day === today ? c.n + 1 : 1;
+  write(LS.counter, { day: today, n });
+  return n;
+}
+
+// ---------- IndexedDB ----------
+let dbp;
+function db() {
+  if (!dbp) {
+    dbp = new Promise((resolve, reject) => {
+      const req = indexedDB.open('rumi-pos', 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        const o = d.createObjectStore('orders', { keyPath: 'id' });
+        o.createIndex('day', 'day');
+        d.createObjectStore('shifts', { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbp;
+}
+function tx(store, mode, fn) {
+  return db().then(d => new Promise((resolve, reject) => {
+    const t = d.transaction(store, mode);
+    const r = fn(t.objectStore(store));
+    t.oncomplete = () => resolve(r && 'result' in r ? r.result : undefined);
+    t.onerror = () => reject(t.error);
+  }));
+}
+
+const channel = 'BroadcastChannel' in self ? new BroadcastChannel('rumi-pos') : null;
+const listeners = new Set();
+export function onChange(fn) { listeners.add(fn); }
+function notify(kind) {
+  listeners.forEach(fn => fn(kind));
+  channel?.postMessage(kind);
+}
+channel && (channel.onmessage = e => listeners.forEach(fn => fn(e.data)));
+
+export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); notify('orders'); return o; };
+export const getOrder = id => tx('orders', 'readonly', s => s.get(id));
+export const allOrders = () => tx('orders', 'readonly', s => s.getAll());
+export async function ordersBetween(fromDay, toDay) {
+  return tx('orders', 'readonly', s => s.index('day').getAll(IDBKeyRange.bound(fromDay, toDay)));
+}
+export const putShift = async sh => { await tx('shifts', 'readwrite', s => s.put(sh)); notify('shifts'); return sh; };
+export const allShifts = () => tx('shifts', 'readonly', s => s.getAll());
+export async function openShift() {
+  return (await allShifts()).find(s => s.status === 'open') || null;
+}
+
+// ---------- backup ----------
+export async function exportBackup() {
+  return JSON.stringify({
+    app: 'rumi-pos', version: 1, exportedAt: new Date().toISOString(),
+    settings: getSettings(), staff: getStaff(), menu: getMenu(), counter: read(LS.counter, null),
+    orders: await allOrders(), shifts: await allShifts(),
+  }, null, 1);
+}
+
+export async function importBackup(text) {
+  const data = JSON.parse(text);
+  if (data.app !== 'rumi-pos' || !Array.isArray(data.orders)) throw new Error('This is not a RUMI POS backup file.');
+  saveSettings(data.settings || {});
+  if (Array.isArray(data.staff) && data.staff.length) saveStaff(data.staff);
+  if (data.menu?.items) saveMenu(data.menu);
+  if (data.counter) write(LS.counter, data.counter);
+  await tx('orders', 'readwrite', s => { s.clear(); data.orders.forEach(o => s.put(o)); });
+  await tx('shifts', 'readwrite', s => { s.clear(); (data.shifts || []).forEach(o => s.put(o)); });
+  notify('orders');
+}
+
+export async function resetAll() {
+  Object.values(LS).forEach(k => localStorage.removeItem(k));
+  await tx('orders', 'readwrite', s => s.clear());
+  await tx('shifts', 'readwrite', s => s.clear());
+}

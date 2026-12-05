@@ -1,0 +1,231 @@
+// End-to-end check of a full café day: login, sell, modifiers, cash/card/split, hold/recall,
+// discount, void, kitchen, reports and shift close. Also saves screenshots to docs/screenshots.
+const { test, expect } = require('@playwright/test');
+const path = require('path');
+
+const shots = path.join(__dirname, '..', 'docs', 'screenshots');
+const top = page => page.locator('.modal-back').last();
+const calm = page => page.waitForFunction(() => !document.querySelector('#toast.show'));
+
+async function pin(page, digits) {
+  const m = top(page);
+  await expect(m.locator('.pinpad')).toBeVisible();
+  for (const d of digits) await m.locator(`.key[data-k="${d}"]`).click();
+  await m.locator('.pin-ok').click();
+}
+async function modalButton(page, name) { await top(page).locator('.modal-foot button', { hasText: name }).click(); }
+const exact = s => new RegExp('^' + s.replace(/[()]/g, '\\$&') + '$');
+async function addSimple(page, name) { await page.locator('.tile-name', { hasText: exact(name) }).click(); }
+
+test('a full day at RUMI Café', async ({ page }) => {
+  const errors = [];
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+  await page.goto('/');
+
+  await test.step('first login forces a new admin PIN, then open shift', async () => {
+    await expect(page.locator('.hint')).toContainText('1234');
+    await page.locator('.staff-tile').first().click();
+    await pin(page, '1234');
+    await pin(page, '1234'); // new PIN cannot be 1234
+    await expect(page.locator('#toast')).toContainText('other than 1234');
+    await pin(page, '2580');
+    await pin(page, '2580');
+    await expect(top(page)).toContainText('Open shift');
+    await top(page).locator('input[name=float]').fill('20.000');
+    await modalButton(page, 'Open shift');
+    await expect(page.locator('#shift-pill')).toHaveText('Shift open');
+  });
+
+  await test.step('2× Last Dance + 1× Kinza = OMR 5.500, cash 10 → change 4.500', async () => {
+    await addSimple(page, 'Last Dance');
+    await expect(top(page)).toContainText('Choose your sauce');
+    await top(page).locator('.step[data-d="1"]').click();
+    await expect(top(page).locator('.modal-foot .primary')).toHaveText('Add · OMR 5.200');
+    await top(page).locator('.modal-foot .primary').click();
+    await addSimple(page, 'Kinza Cola');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 5.500');
+    await page.locator('#grid').evaluate(el => el.scrollTo(0, 0));
+    await page.waitForTimeout(2800); // let the "added" toast fade
+    await page.screenshot({ path: path.join(shots, '1-sell.png') });
+    await page.locator('#btn-pay').click();
+    const m = top(page);
+    await m.locator('.key[data-k="1"]').click();
+    await m.locator('.key[data-k="0"]').click();
+    await expect(m.locator('#change-due')).toHaveText('OMR 4.500');
+    await calm(page);
+    await page.screenshot({ path: path.join(shots, '2-payment.png') });
+    await m.locator('#pay-go').click();
+    await expect(top(page)).toContainText('Order #1 paid');
+    await expect(top(page).locator('.change-big')).toContainText('OMR 4.500');
+    await modalButton(page, 'New order');
+  });
+
+  await test.step('burger with meal, sauce and note; quick cash 5 → change 2.700; receipt layout', async () => {
+    await addSimple(page, 'Rumi Classic');
+    await top(page).locator('.chip', { hasText: 'Meal with Kinza Citrus' }).click();
+    await top(page).locator('.chip', { hasText: 'Spicy Chipotle' }).click();
+    await top(page).locator('#mod-note').fill('no onions');
+    await top(page).locator('.modal-foot .primary').click();
+    const line = page.locator('.line').first();
+    await expect(line).toContainText('Meal with Kinza Citrus');
+    await expect(line).toContainText('Spicy Chipotle');
+    await expect(line).toContainText('no onions');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 2.300');
+    await page.locator('.seg [data-type=dine]').click();
+    await page.locator('#btn-pay').click();
+    await expect(page.locator('#toast')).toContainText('table');
+    await page.locator('#f-table').fill('4');
+    await page.locator('#btn-pay').click();
+    await top(page).locator('[data-q="5"]').click();
+    await expect(top(page).locator('#change-due')).toHaveText('OMR 2.700');
+    await top(page).locator('#pay-go').click();
+    const r = top(page).locator('.receipt');
+    for (const text of ['Order #2', 'Dine-in · Table 4', '1 × Rumi Classic','Spicy Chipotle', 'Note: no onions',
+      'Meal with Kinza Citrus (+0.500)', 'TOTAL', 'OMR 2.300', 'Cash tendered', 'OMR 5.000', 'Change', 'OMR 2.700', 'Mawaleh South Marina, Yaqoot Building, Seeb, Muscat', '98183175', '@rumi_cafee']) {
+      await expect(r).toContainText(text);
+    }
+    await expect(r.locator('.r-qr')).toHaveAttribute('src', /review-qr\.svg/);
+    await expect(r.locator('.r-logo')).toBeVisible();
+    const box = await r.boundingBox();
+    expect(Math.round(box.width)).toBeGreaterThanOrEqual(268); // 72 mm printable width ≈ 272 px
+    expect(Math.round(box.width)).toBeLessThanOrEqual(310);
+    await top(page).locator('.receipt-preview').evaluate(el => { el.style.maxHeight = 'none'; });
+    await page.waitForFunction(() => [...document.querySelectorAll('.receipt img')].every(i => i.complete));
+    await r.screenshot({ path: path.join(shots, '3-receipt.png') });
+    await top(page).locator('.receipt-preview').evaluate(el => { el.style.maxHeight = ''; });
+    await modalButton(page, 'Print receipt');
+    expect(await page.evaluate(() => window.__printed)).toBe(1);
+    await expect(page.locator('#print-area .receipt')).toContainText('Order #2');
+    await modalButton(page, 'Kitchen ticket');
+    await expect(page.locator('#print-area .kitchen')).toContainText('#2');
+    await expect(page.locator('#print-area .kitchen')).not.toContainText('OMR');
+    await modalButton(page, 'New order');
+  });
+
+  await test.step('hold, sell another order, recall and pay split', async () => {
+    await addSimple(page, 'Plain Fries with Sauce');
+    await addSimple(page, 'Water');
+    await page.locator('#btn-hold').click();
+    await expect(page.locator('#toast')).toContainText('Order #3 held');
+    await expect(page.locator('#btn-held .badge')).toHaveText('1');
+    await expect(page.locator('.lines .empty')).toBeVisible();
+    await addSimple(page, 'Alfredo Pasta');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 2.200');
+    await page.locator('#btn-pay').click();
+    await top(page).locator('[data-m=card]').click();
+    await top(page).locator('#pay-go').click();
+    await expect(top(page)).toContainText('Order #4 paid');
+    await modalButton(page, 'New order');
+    await page.locator('#btn-held').click();
+    await top(page).locator('.held-row', { hasText: '#3' }).locator('[data-act=recall]').click();
+    await expect(page.locator('.ticket-head h2')).toHaveText('Order #3');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 0.900');
+    await page.locator('#btn-pay').click();
+    await top(page).locator('[data-m=split]').click();
+    for (const k of ['.', '5']) await top(page).locator(`.key[data-k="${k}"]`).click();
+    await expect(top(page).locator('#split-card')).toHaveText('OMR 0.400');
+    await top(page).locator('#pay-go').click();
+    await expect(top(page)).toContainText('Order #3 paid');
+    await modalButton(page, 'New order');
+    await expect(page.locator('#btn-held .badge')).toHaveText('0');
+  });
+
+  await test.step('10% discount on Family Feast → OMR 7.380 by card', async () => {
+    await addSimple(page, 'Family Feast');
+    await page.locator('#btn-disc').click();
+    await top(page).locator('select[name=type]').selectOption('pct');
+    await top(page).locator('input[name=value]').fill('10');
+    await modalButton(page, 'Apply');
+    await expect(page.locator('.sums .disc')).toContainText('-OMR 0.820');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 7.380');
+    await page.locator('#btn-pay').click();
+    await top(page).locator('[data-m=card]').click();
+    await top(page).locator('#pay-go').click();
+    await modalButton(page, 'New order');
+  });
+
+  await test.step('void order #4 with a reason', async () => {
+    await page.locator('.nav [data-v=orders]').click();
+    await page.locator('tr', { has: page.locator('td:first-child b', { hasText: /^4$/ }) }).click();
+    await modalButton(page, 'Void');
+    await top(page).locator('textarea[name=reason]').fill('entered by mistake');
+    await modalButton(page, 'Void OMR 2.200');
+    await expect(page.locator('tr', { has: page.locator('td:first-child b', { hasText: /^4$/ }) })).toContainText('Void');
+  });
+
+  await test.step('kitchen display shows paid tickets and moves them along', async () => {
+    await page.locator('.nav [data-v=kitchen]').click();
+    await expect(page.locator('.kcard')).toHaveCount(4); // #1 #2 #3 #5 (void #4 hidden)
+    await page.locator('.kcard', { hasText: '#1' }).locator('[data-adv]').click();
+    await expect(page.locator('.kcol[data-s=preparing] .kcard')).toHaveCount(1);
+    await page.locator('.kcard', { hasText: '#2' }).locator('[data-adv]').click();
+    await page.locator('.kcard', { hasText: '#2' }).locator('[data-adv]').click();
+    await expect(page.locator('.kcol[data-s=ready] .kcard')).toHaveCount(1);
+    await expect(page.locator('.kcol[data-s=ready]')).toContainText('no onions');
+    await calm(page);
+    await page.screenshot({ path: path.join(shots, '4-kitchen.png') });
+    await page.locator('.kcard', { hasText: '#2' }).locator('[data-adv]').click();
+    await expect(page.locator('.kcard')).toHaveCount(3);
+  });
+
+  await test.step('report totals', async () => {
+    await page.locator('.nav [data-v=reports]').click();
+    // paid: 5.500 + 2.300 + 0.900 + 7.380 = 16.080 over 4 orders
+    await expect(page.locator('#r-total')).toHaveText('OMR 16.080');
+    await expect(page.locator('#r-orders')).toHaveText('4');
+    await expect(page.locator('#r-avg')).toHaveText('OMR 4.020');
+    await expect(page.locator('#r-cash')).toHaveText('OMR 8.300');
+    await expect(page.locator('#r-card')).toHaveText('OMR 7.780');
+    await expect(page.locator('#r-top')).toContainText('Last Dance');
+    await calm(page);
+    await page.screenshot({ path: path.join(shots, '5-reports.png') });
+    await page.locator('#r-z').click();
+    await expect(page.locator('#print-area')).toContainText('NET SALES');
+    await expect(page.locator('#print-area')).toContainText('OMR 16.080');
+    const download = page.waitForEvent('download');
+    await page.locator('#r-csv').click();
+    expect((await download).suggestedFilename()).toMatch(/^rumi-sales-.*\.csv$/);
+  });
+
+  await test.step('close shift: expected 20.000 float + 8.300 cash = 28.300, counted 28.000', async () => {
+    await page.locator('.nav [data-v=shift]').click();
+    await expect(page.locator('#shift-expected')).toHaveText('OMR 28.300');
+    await page.locator('#close-shift').click();
+    await top(page).locator('input[name=counted]').fill('28.000');
+    await modalButton(page, 'Close shift');
+    await expect(top(page).locator('#shift-diff')).toHaveText('-OMR 0.300');
+    await modalButton(page, 'Done');
+    await expect(page.locator('#shift-pill')).toHaveText('No shift');
+  });
+
+  await test.step('menu manager: sold out item cannot be sold', async () => {
+    await page.locator('.nav [data-v=menu]').click();
+    await page.locator('tr', { hasText: 'Water' }).locator('.switch span').click();
+    await page.locator('.nav [data-v=sell]').click();
+    await expect(page.locator('.tile', { hasText: 'Water' })).toContainText('Sold out');
+    await page.locator('.tile-name', { hasText: /^Water$/ }).click({ force: true }); // tile is aria-disabled
+    await expect(page.locator('#toast')).toContainText('Water is sold out');
+    await expect(page.locator('.lines .empty')).toBeVisible();
+  });
+
+  expect(errors).toEqual([]);
+});
+
+test('money maths has no floating point errors', async ({ page }) => {
+  await page.goto('/');
+  const r = await page.evaluate(async () => {
+    const { fmt, parseOMR } = await import('./js/util.js');
+    const { totals } = await import('./js/calc.js');
+    const line = (unit, qty) => ({ unit, qty, mods: [] });
+    return {
+      a: fmt(totals({ lines: [line(100, 3)] }).total),          // 0.1 × 3
+      b: parseOMR('0.3') + parseOMR('0.6'),
+      c: fmt(totals({ lines: [line(5000, 1)] }, { vatEnabled: true, vatRate: 5, vatInclusive: true }).tax),
+      d: fmt(totals({ lines: [line(5000, 1)] }, { vatEnabled: true, vatRate: 5, vatInclusive: false }).total),
+      e: fmt(-300),
+    };
+  });
+  expect(r).toEqual({ a: 'OMR 0.300', b: 900, c: 'OMR 0.238', d: 'OMR 5.250', e: '-OMR 0.300' });
+});

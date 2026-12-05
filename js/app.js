@@ -1,0 +1,135 @@
+// App shell: login, navigation, clock, service worker.
+import { S, isAdmin, reloadConfig } from './ctx.js';
+import { ensureSeed, getStaff, saveStaff } from './store.js';
+import { esc, hashPin } from './util.js';
+import { $, h, toast, pinPrompt, openModal } from './ui.js';
+import { renderSell } from './sell.js';
+import { renderOrders, renderKitchen } from './orders.js';
+import { renderShift, loadShift, openShiftDialog } from './shift.js';
+import { renderReports } from './reports.js';
+import { renderMenu, renderSettings, newPinDialog } from './admin.js';
+
+const VIEWS = {
+  sell: { label: 'Sell', icon: '🧾', render: renderSell },
+  orders: { label: 'Orders', icon: '📋', render: renderOrders },
+  kitchen: { label: 'Kitchen', icon: '👨‍🍳', render: renderKitchen },
+  shift: { label: 'Shift', icon: '💰', render: renderShift },
+  reports: { label: 'Reports', icon: '📊', render: renderReports },
+  menu: { label: 'Menu', icon: '🍔', render: renderMenu, admin: true },
+  settings: { label: 'Settings', icon: '⚙️', render: renderSettings, admin: true },
+};
+const app = document.getElementById('app');
+
+async function start() {
+  await ensureSeed();
+  reloadConfig();
+  const sid = sessionStorage.getItem('rumi.session');
+  const st = sid && getStaff().find(x => x.id === sid && !x.mustChange);
+  if (st) { S.user = st; await enter(); } else showLogin();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+function showLogin() {
+  S.user = null; sessionStorage.removeItem('rumi.session');
+  const staff = getStaff();
+  app.innerHTML = `<main class="login">
+    <div class="login-card">
+      <img src="assets/logo-white.png" alt="RUMI Café" class="login-logo">
+      <p class="login-sub">Point of Sale</p>
+      <h1>Who is working?</h1>
+      <div class="staff-list">${staff.map(st => `<button class="staff-tile" data-id="${st.id}"><span class="avatar" aria-hidden="true">${esc(st.name[0] || '?').toUpperCase()}</span><span>${esc(st.name)}</span><small>${st.role === 'admin' ? 'Admin' : 'Cashier'}</small></button>`).join('')}</div>
+      ${staff.some(s => s.mustChange && s.id === 'admin') ? '<p class="hint">First time? Tap <b>Admin</b> and use PIN <b>1234</b>. You will choose a new PIN straight away.</p>' : ''}
+    </div></main>`;
+  app.querySelector('.staff-list').onclick = async e => {
+    const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return;
+    const st = getStaff().find(x => x.id === id);
+    const pin = await pinPrompt(`Hello, ${st.name}`, 'Enter your PIN');
+    if (!pin) return;
+    if (st.pinHash !== await hashPin(pin)) { toast('Wrong PIN', 'err'); return; }
+    if (st.mustChange) {
+      const np = await newPinDialog('Choose your new PIN');
+      if (!np) { toast('You need a new PIN to continue', 'err'); return; }
+      const all = getStaff(), me = all.find(x => x.id === st.id);
+      me.pinHash = await hashPin(np); me.mustChange = false; saveStaff(all);
+      toast('New PIN saved');
+    }
+    S.user = getStaff().find(x => x.id === st.id);
+    sessionStorage.setItem('rumi.session', S.user.id);
+    await enter();
+    if (!S.shift) openShiftDialog();
+  };
+}
+
+async function enter() {
+  await loadShift();
+  app.innerHTML = `<header class="topbar">
+      <img src="assets/logo-white.png" alt="RUMI Café" class="top-logo">
+      <nav class="nav" aria-label="Main"></nav>
+      <div class="top-right">
+        <span class="shift-pill" id="shift-pill"></span>
+        <span class="clock" id="clock"></span>
+        <button class="user-chip" id="user-chip" aria-label="Account menu"><span class="avatar sm">${esc(S.user.name[0]).toUpperCase()}</span><span class="uname">${esc(S.user.name)}</span></button>
+      </div>
+    </header>
+    <main id="view" class="view"></main>
+    <div id="offline" hidden>Offline — everything still works and is saved on this tablet.</div>`;
+  drawNav(); drawShiftPill(); tickClock();
+  $('#user-chip').onclick = userMenu;
+  go(S.view in VIEWS && (!VIEWS[S.view].admin || isAdmin()) ? S.view : 'sell');
+}
+
+function drawNav() {
+  const nav = $('.nav');
+  nav.innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.admin || isAdmin())
+    .map(([k, v]) => `<button data-v="${k}" class="${S.view === k ? 'on' : ''}" ${S.view === k ? 'aria-current="page"' : ''}><span aria-hidden="true">${v.icon}</span><span class="nl">${v.label}</span></button>`).join('');
+  nav.onclick = e => { const v = e.target.closest('[data-v]')?.dataset.v; if (v) go(v); };
+}
+
+function go(view) {
+  S.view = view; drawNav();
+  const root = $('#view'); root.className = 'view v-' + view;
+  VIEWS[view].render(root);
+}
+document.addEventListener('nav', e => go(e.detail));
+document.addEventListener('shift', drawShiftPill);
+
+async function drawShiftPill() {
+  const el = $('#shift-pill'); if (!el) return;
+  await loadShift();
+  el.textContent = S.shift ? 'Shift open' : 'No shift';
+  el.className = 'shift-pill ' + (S.shift ? 'open' : 'closed');
+  el.onclick = () => go('shift');
+}
+
+function tickClock() {
+  const el = $('#clock'); if (!el) return;
+  el.textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+setInterval(tickClock, 10000);
+
+function userMenu() {
+  const body = h(`<div class="menu-list">
+    <button data-a="pin">🔑 Change my PIN</button>
+    <button data-a="lock">🔒 Lock / switch user</button>
+  </div>`);
+  const mm = openModal({ title: `${S.user.name} · ${S.user.role === 'admin' ? 'Admin' : 'Cashier'}`, body });
+  body.onclick = async e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    mm.close();
+    if (a === 'lock') showLogin();
+    if (a === 'pin') {
+      const cur = await pinPrompt('Current PIN');
+      if (!cur) return;
+      if (S.user.pinHash !== await hashPin(cur)) { toast('Wrong PIN', 'err'); return; }
+      const np = await newPinDialog('Choose your new PIN');
+      if (!np) return;
+      const all = getStaff(), me = all.find(x => x.id === S.user.id);
+      me.pinHash = await hashPin(np); saveStaff(all); S.user = me; toast('PIN changed');
+    }
+  };
+}
+
+const online = () => { const o = $('#offline'); if (o) o.hidden = navigator.onLine; };
+addEventListener('online', online); addEventListener('offline', online);
+
+start();
