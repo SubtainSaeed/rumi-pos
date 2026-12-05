@@ -406,3 +406,6 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 @media (max-width: 900px) { .seg button { padding-left: .3rem; padding-right: .3rem; font-size: .9rem; white-space: nowrap; } }
 .grid { grid-auto-rows: max-content; } /* rows grow with the text instead of overlapping the price */
 @media (max-width: 1400px) { .nav .nl { display: none; } .nav button { padding: 0 .65rem; font-size: 1.15rem; } }
+.receipt-photo { display: block; max-width: 100%; max-height: 60vh; margin-top: .8rem; border-radius: 10px; border: 1px solid var(--line); }
+.field input[type=file] { border: 2px dashed var(--line); border-radius: 12px; padding: .6rem; background: #fff; width: 100%; font: inherit; }
+.field input[type=file]::file-selector-button { margin-right: .8rem; min-height: 40px; padding: 0 1rem; border: 0; border-radius: 10px; background: var(--purple); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }

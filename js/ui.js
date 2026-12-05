@@ -107,7 +107,7 @@ export function formDialog(title, fields, okLabel = 'Save', validate) {
       const vals = {};
       for (const f of fields) {
         const el = body.elements[f.name];
-        vals[f.name] = f.type === 'checkbox' ? el.checked : el.value.trim();
+        vals[f.name] = f.type === 'checkbox' ? el.checked : f.type === 'file' ? el.files[0] || null : el.value.trim();
       }
       const missing = fields.find(f => f.required && !vals[f.name]);
       const err = missing ? `${missing.label} is required.` : await validate?.(vals);
@@ -131,6 +131,8 @@ export function fieldHtml(f) {
   let input;
   if (f.type === 'select') {
     input = `<select id="${id}" name="${f.name}">${f.options.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(f.value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+  } else if (f.type === 'file') {
+    input = `<input id="${id}" name="${f.name}" type="file" accept="${esc(f.accept || 'image/*')}">`;
   } else if (f.type === 'textarea') {
     input = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${v}</textarea>`;
   } else {

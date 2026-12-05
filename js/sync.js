@@ -1,7 +1,7 @@
 // Cloud sync: every finished order / purchase / shift goes into an IndexedDB outbox and is pushed to Supabase
 // (rpc sync_push). The server de-duplicates by id, so retries are safe (idempotent). Config (menu, staff,
 // heads, suppliers, settings) is pushed first when it changed, so purchases never reference unknown heads.
-import { allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
+import { getReceipt, allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
 
 const URL_RE = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,6 +136,26 @@ async function pushActivity(entries) {
   for (const e of entries) await outboxDelete(e.key, e.v);
 }
 
+// receipt photos go to the private 'receipts' storage bucket as <purchase id>.jpg (insert only: never replaced)
+async function pushReceipts(entries) {
+  for (const e of entries) {
+    const r0 = await getReceipt(e.rec.id);
+    if (r0) {
+      const c = getCloud(), send = async () => fetch(`${c.url}/storage/v1/object/receipts/${e.rec.id}.jpg`, { method: 'POST',
+        headers: { apikey: c.anonKey, Authorization: `Bearer ${await token()}`, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' }, body: r0.blob });
+      let r = await send();
+      if (r.status === 401) { saveCloud({ ...getCloud(), expiresAt: 0 }); r = await send(); }
+      const txt = r.ok ? '' : await r.text().catch(() => '');
+      const already = /duplicate|already exists/i.test(txt) || r.status === 409;
+      if (!r.ok && !already) {
+        // bucket not set up yet (404) → keep it queued; anything else is refused by the server
+        const err = new Error(`Receipt upload failed (${r.status})`); err.server = r.status !== 404 && r.status < 500; throw err;
+      }
+    }
+    await outboxDelete(e.key, e.v);
+  }
+}
+
 let followUp = null;
 export function syncNow(staffName) {
   // not connected / offline: nothing to do. Checked before `running` is set — an early return inside the run
@@ -149,8 +169,8 @@ export function syncNow(staffName) {
       let entries = await outboxAll();
       for (const e of entries.filter(x => !UUID_RE.test(x.rec.id || ''))) { reject(e, 'rejected:invalid id'); await outboxDelete(e.key, e.v); }
       entries = (await outboxAll()).sort((a, b) => a.seq - b.seq);
-      const isAct = e => e.kind === 'activity';
-      for (const [list, push] of [[entries.filter(e => !isAct(e)), pushBatch], [entries.filter(isAct), pushActivity]]) {
+      const isAct = e => e.kind === 'activity', isRc = e => e.kind === 'receipt';
+      for (const [list, push] of [[entries.filter(e => !isAct(e) && !isRc(e)), pushBatch], [entries.filter(isAct), pushActivity], [entries.filter(isRc), pushReceipts]]) {
         for (let i = 0; i < list.length; i += BATCH) {
           const chunk = list.slice(i, i + BATCH);
           try { await push(chunk); } catch (err) {

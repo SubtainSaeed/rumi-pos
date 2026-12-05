@@ -92,7 +92,7 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('rumi-pos', 5);
+      const req = indexedDB.open('rumi-pos', 6);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('orders')) d.createObjectStore('orders', { keyPath: 'id' }).createIndex('day', 'day');
@@ -101,6 +101,7 @@ function db() {
         if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'key' });
         if (!d.objectStoreNames.contains('ledger')) d.createObjectStore('ledger', { keyPath: 'id' }).createIndex('day', 'day');
         if (!d.objectStoreNames.contains('activity')) d.createObjectStore('activity', { keyPath: 'id' }).createIndex('at', 'at');
+        if (!d.objectStoreNames.contains('receipts')) d.createObjectStore('receipts', { keyPath: 'id' }); // purchase receipt photos (Blob)
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -145,6 +146,7 @@ export async function queueAll() {
   for (const p of await allPurchases()) await queue('purchase', p);
   for (const x of await allLedger()) await queue('ledger', x);
   for (const x of await allActivity()) await queue('activity', x);
+  for (const id of await tx('receipts', 'readonly', s => s.getAllKeys())) await queue('receipt', { id });
 }
 
 export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); await queue('order', o); notify('orders'); return o; };
@@ -157,6 +159,9 @@ export const putShift = async sh => { await tx('shifts', 'readwrite', s => s.put
 export const allShifts = () => tx('shifts', 'readonly', s => s.getAll());
 export const putPurchase = async p => { p.updatedAt = Date.now(); await tx('purchases', 'readwrite', s => s.put(p)); await queue('purchase', p); notify('purchases'); return p; };
 export const allPurchases = () => tx('purchases', 'readonly', s => s.getAll());
+// receipt photo of a purchase (same id); queued so the cloud gets a copy
+export const putReceipt = async (id, blob) => { await tx('receipts', 'readwrite', s => s.put({ id, blob, at: Date.now() })); await queue('receipt', { id }); notify('purchases'); };
+export const getReceipt = id => tx('receipts', 'readonly', s => s.get(id));
 export async function purchasesBetween(fromDay, toDay) {
   return tx('purchases', 'readonly', s => s.index('day').getAll(IDBKeyRange.bound(fromDay, toDay)));
 }

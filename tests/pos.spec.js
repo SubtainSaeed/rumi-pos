@@ -851,3 +851,92 @@ test('one-time menu update on an existing till: one Kinza item, burgers without 
   expect(log).toContain('System update|remove|Kinza Cola');
   expect(log).toContain('System update|remove|Choose your sauce');
 });
+
+test('purchase receipt photo: attached at entry, shrunk, shown, uploaded once to the private cloud bucket', async ({ page }) => {
+  const uploads = [];
+  await page.addInitScript(() => localStorage.setItem('rumi.cloud', JSON.stringify({ url: 'https://demo.supabase.co', anonKey: 'anon', refresh: 'r' })));
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url(), req = r.request();
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: 'a', refresh_token: 'r', expires_in: 3600 } });
+    if (u.includes('/storage/v1/object/receipts/')) {
+      const name = u.split('/').pop(), dup = uploads.some(x => x.name === name);
+      uploads.push({ name, type: req.headers()['content-type'], size: (req.postDataBuffer() || Buffer.alloc(0)).length, upsert: req.headers()['x-upsert'] });
+      return dup ? r.fulfill({ status: 400, json: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } }) : r.fulfill({ json: { Key: 'receipts/' + name } });
+    }
+    if (u.endsWith('/rpc/sync_push')) {
+      const p = req.postDataJSON().p;
+      return r.fulfill({ json: ['orders', 'purchases', 'shifts', 'ledger'].flatMap(k => p[k].map(x => ({ kind: k === 'ledger' ? 'ledger' : k.slice(0, -1), id: x.id, result: 'ok' }))) });
+    }
+    if (u.endsWith('/rpc/activity_push')) return r.fulfill({ json: 0 });
+    if (req.method() === 'GET') return r.fulfill({ json: [] });
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  // a big phone-camera sized photo
+  const png = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 3000; c.height = 4000; const g = c.getContext('2d');
+    for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 7},60%,50%)`; g.fillRect((i * 97) % 3000, (i * 131) % 4000, 300, 200); }
+    return c.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+
+  await page.locator('.nav [data-v=purchases]').click();
+  await page.locator('#p-add').click();
+  const m = top(page);
+  await m.locator('input[name=description]').fill('Chicken 20 kg');
+  await m.locator('input[name=amount]').fill('24.000');
+  await m.locator('input[name=photo]').setInputFiles({ name: 'bill.png', mimeType: 'image/png', buffer: png });
+  await modalButton(page, 'Save purchase');
+  await expect(page.locator('#toast')).toContainText('with receipt photo');
+  const row = page.locator('#p-list tr', { hasText: 'Chicken 20 kg' });
+  await expect(row).toContainText('📎');
+
+  await row.click();
+  const img = top(page).locator('img.receipt-photo');
+  await expect(img).toBeVisible();
+  expect(await img.evaluate(i => [i.naturalWidth, i.naturalHeight])).toEqual([960, 1280]); // shrunk to 1280 px, portrait kept
+  await expect(top(page).locator('.modal-foot button', { hasText: 'Add receipt photo' })).toHaveCount(0);
+  await top(page).locator('.modal-foot button', { hasText: 'Void' }).waitFor();
+  await page.keyboard.press('Escape');
+
+  await expect.poll(() => uploads.length, { timeout: 15000 }).toBe(1);
+  const pid = await page.evaluate(async () => (await (await import('/js/store.js')).allPurchases())[0].id);
+  expect(uploads[0]).toMatchObject({ name: pid + '.jpg', type: 'image/jpeg', upsert: 'false' });
+  expect(uploads[0].size).toBeLessThan(400 * 1024);
+  // a second upload of the same receipt (e.g. after reconnecting) is accepted as already there
+  const left = await page.evaluate(async () => {
+    const st = await import('/js/store.js'), sy = await import('/js/sync.js');
+    await st.queueAll(); await sy.syncNow();
+    return { queued: (await st.outboxAll()).filter(e => e.kind === 'receipt').length, rejected: sy.rejectedList().length, error: sy.syncState.error };
+  });
+  expect(uploads.length).toBe(2);
+  expect(left).toEqual({ queued: 0, rejected: 0, error: '' });
+});
+
+test('purchase without a photo can get one later; a non-photo file is refused', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  await page.locator('.nav [data-v=purchases]').click();
+  await page.locator('#p-add').click();
+  await top(page).locator('input[name=amount]').fill('2.000');
+  await top(page).locator('input[name=photo]').setInputFiles({ name: 'bill.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  await modalButton(page, 'Save purchase');
+  await expect(top(page).locator('.form-error')).toContainText('must be a photo');
+  await top(page).locator('input[name=photo]').setInputFiles([]);
+  await modalButton(page, 'Save purchase');
+  const row = page.locator('#p-list tbody tr').first();
+  await expect(row).not.toContainText('📎');
+  await row.click();
+  await top(page).locator('.modal-foot button', { hasText: 'Add receipt photo' }).click();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await top(page).locator('input[name=photo]').setInputFiles({ name: 'bill.png', mimeType: 'image/png', buffer: png });
+  await modalButton(page, 'Save photo');
+  await expect(page.locator('#toast')).toContainText('Receipt photo saved');
+  await expect(page.locator('#p-list tbody tr').first()).toContainText('📎');
+});

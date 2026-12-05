@@ -1,7 +1,7 @@
 // Purchases / expenses: heads (default + custom), suppliers, invoices, cash-drawer pay-outs.
 import { S, isAdmin, requireAdmin } from './ctx.js';
 import { fmt, esc, uid, bizDay, parseOMR, fmtDateTime } from './util.js';
-import { getHeads, saveHeads, getSuppliers, saveSuppliers, putPurchase, purchasesBetween, allPurchases, onChange } from './store.js';
+import { getHeads, saveHeads, getSuppliers, saveSuppliers, putPurchase, purchasesBetween, allPurchases, onChange, putReceipt, getReceipt } from './store.js';
 import { PAY_METHODS } from './defaults.js';
 import { $, openModal, toast, formDialog, confirmDialog } from './ui.js';
 import { loadShift } from './shift.js';
@@ -9,6 +9,20 @@ import { loadShift } from './shift.js';
 let tab = 'list', range = { from: bizDay(), to: bizDay() };
 const headName = id => getHeads().find(x => x.id === id)?.name || id;
 const supName = id => getSuppliers().find(x => x.id === id)?.name || '';
+
+/** Phone photos are several MB: shrink to 1280 px JPEG (~100–150 KB) before saving / uploading. */
+async function shrinkPhoto(file) {
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw new Error('That file is not a photo the app can read. Use JPG or PNG.'); }
+  const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); img.close?.();
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.6));
+}
+async function attachReceipt(p, file) {
+  await putReceipt(p.id, await shrinkPhoto(file));
+  if (!p.receipt) { p.receipt = true; await putPurchase(p); }
+}
 
 export async function renderPurchases(root) {
   const tabs = [['list', 'Purchases'], ['heads', 'Heads'], ['suppliers', 'Suppliers']];
@@ -38,18 +52,23 @@ async function drawList(body) {
       ${Object.entries(byHead).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([hd, v]) => `<div class="kpi"><span>${esc(headName(hd))}</span><b>${fmt(v)}</b></div>`).join('')}</div>
     <table class="table click"><thead><tr><th>Date</th><th>Head</th><th>Supplier</th><th>Description</th><th>Invoice</th><th>Paid by</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
     ${list.map(p => `<tr data-id="${p.id}"><td>${esc(p.day)}</td><td>${esc(headName(p.headId))}</td><td>${esc(supName(p.supplierId))}</td><td>${esc(p.description)}</td>
-      <td>${esc(p.invoiceNo || '')}</td><td>${esc(PAY_METHODS[p.method])}</td><td class="num">${fmt(p.amount)}</td>
+      <td>${esc(p.invoiceNo || '')}${p.receipt ? ' <span title="Receipt photo">📎</span>' : ''}</td><td>${esc(PAY_METHODS[p.method])}</td><td class="num">${fmt(p.amount)}</td>
       <td><span class="status ${p.status === 'void' ? 's-void' : 's-paid'}">${p.status === 'void' ? 'Void' : 'OK'}</span></td></tr>`).join('')}
     </tbody></table>` : '<p class="empty">No purchases in this period.</p>';
   $('#p-list', body).onclick = async e => {
     const id = e.target.closest('tr[data-id]')?.dataset.id; if (!id) return;
     const p = (await allPurchases()).find(x => x.id === id);
     const actions = p.status === 'active' ? [{ label: 'Void', cls: 'ghost danger', onClick: () => voidPurchase(p, () => drawList(body)) }] : [];
-    openModal({ title: `Purchase · ${fmt(p.amount)}`, body: `<dl class="dl">
+    const rc = p.receipt && await getReceipt(p.id);
+    const url = rc ? URL.createObjectURL(rc.blob) : '';
+    if (!p.receipt) actions.unshift({ label: 'Add receipt photo', cls: 'ghost', onClick: () => addLater(p, () => drawList(body)) });
+    openModal({ title: `Purchase · ${fmt(p.amount)}`, onClose: () => url && URL.revokeObjectURL(url), body: `<dl class="dl">
       <dt>Date</dt><dd>${esc(p.day)}</dd><dt>Head</dt><dd>${esc(headName(p.headId))}</dd><dt>Supplier</dt><dd>${esc(supName(p.supplierId) || '—')}</dd>
       <dt>Description</dt><dd>${esc(p.description || '—')}</dd><dt>Invoice no.</dt><dd>${esc(p.invoiceNo || '—')}</dd>
       <dt>Paid by</dt><dd>${esc(PAY_METHODS[p.method])}</dd><dt>Recorded</dt><dd>${fmtDateTime(p.createdAt)} by ${esc(p.staffName)}</dd>
-      ${p.voidReason ? `<dt>Voided</dt><dd>${esc(p.voidBy)}: ${esc(p.voidReason)}</dd>` : ''}</dl>`, actions });
+      ${p.voidReason ? `<dt>Voided</dt><dd>${esc(p.voidBy)}: ${esc(p.voidReason)}</dd>` : ''}</dl>
+      ${url ? `<a href="${url}" target="_blank" rel="noopener"><img class="receipt-photo" src="${url}" alt="Receipt photo"></a>`
+        : p.receipt ? '<p class="muted small">Receipt photo was taken on another device (kept in the cloud).</p>' : ''}`, actions });
   };
 }
 
@@ -64,7 +83,9 @@ async function purchaseForm(done) {
     { name: 'invoiceNo', label: 'Invoice / receipt no. (optional)' },
     { name: 'amount', label: 'Amount (OMR)', inputmode: 'decimal', placeholder: '0.000', required: true },
     { name: 'method', label: 'Paid by', type: 'select', value: 'cash_drawer', options: Object.entries(PAY_METHODS).map(([value, label]) => ({ value, label })) },
+    { name: 'photo', label: 'Receipt photo (optional)', type: 'file', help: 'Take a photo of the bill or choose one from the gallery.' },
   ], 'Save purchase', async x => {
+    if (x.photo && !/^image\//.test(x.photo.type)) return 'The receipt must be a photo (JPG or PNG).';
     const a = parseOMR(x.amount);
     if (isNaN(a) || a <= 0) return 'Enter an amount like 3.200';
     if (!x.day) return 'Choose a date';
@@ -77,7 +98,17 @@ async function purchaseForm(done) {
     amount: parseOMR(v.amount), method: v.method, shiftId: v.method === 'cash_drawer' ? S.shift?.id : null,
     staffName: S.user.name, createdAt: Date.now(), status: 'active' };
   await putPurchase(p);
-  toast(`Purchase saved: ${fmt(p.amount)}${p.method === 'cash_drawer' ? ' — taken from the till' : ''}`);
+  let photoErr = '';
+  if (v.photo) await attachReceipt(p, v.photo).catch(e => { photoErr = e.message; });
+  toast(photoErr ? `Purchase saved, but the photo was not: ${photoErr}` : `Purchase saved: ${fmt(p.amount)}${p.receipt ? ' with receipt photo' : ''}${p.method === 'cash_drawer' ? ' — taken from the till' : ''}`, photoErr ? 'err' : 'ok');
+  done?.();
+}
+
+async function addLater(p, done) {
+  const v = await formDialog('Add receipt photo', [{ name: 'photo', label: 'Receipt photo', type: 'file', required: true }], 'Save photo',
+    x => !/^image\//.test(x.photo?.type || '') ? 'Choose a photo (JPG or PNG).' : null);
+  if (!v) return;
+  try { await attachReceipt(p, v.photo); toast('Receipt photo saved'); } catch (e) { toast(e.message, 'err'); }
   done?.();
 }
 

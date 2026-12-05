@@ -134,6 +134,33 @@ set role authenticated;
 select t.expect_err($q$select public.activity_push('[]')$q$, 'forbidden', 'kitchen cannot write activity');
 reset role;
 
+-- ===== receipt photos (0008)
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+insert into storage.objects(bucket_id, name) values ('receipts', 'bbbbbbbb-0000-0000-0000-000000000001.jpg');
+select t.ok((select count(*) from storage.objects where bucket_id = 'receipts') = 1, 'till uploads and reads a receipt photo');
+select t.expect_err($q$insert into storage.objects(bucket_id, name) values ('receipts', '../menu.jpg')$q$, 'row-level security', 'receipt name must be <purchase id>.jpg');
+select t.expect_err($q$insert into storage.objects(bucket_id, name) values ('other', 'bbbbbbbb-0000-0000-0000-000000000002.jpg')$q$, 'row-level security', 'till cannot write other buckets');
+update storage.objects set name = 'x.jpg' where bucket_id = 'receipts';
+delete from storage.objects where bucket_id = 'receipts';
+reset role;
+select t.ok((select name from storage.objects where bucket_id = 'receipts') = 'bbbbbbbb-0000-0000-0000-000000000001.jpg', 'receipt photos cannot be changed or deleted from a device');
+select t.claims('33333333-3333-3333-3333-333333333333');
+set role authenticated;
+select t.ok((select count(*) from storage.objects) = 0, 'kitchen cannot see receipt photos');
+select t.expect_err($q$insert into storage.objects(bucket_id, name) values ('receipts', 'bbbbbbbb-0000-0000-0000-000000000003.jpg')$q$, 'row-level security', 'kitchen cannot upload receipts');
+reset role;
+select t.claims('11111111-1111-1111-1111-111111111111', 'aal1');
+set role authenticated;
+select t.ok((select count(*) from storage.objects) = 0, 'owner without MFA cannot see receipt photos');
+select t.claims('11111111-1111-1111-1111-111111111111', 'aal2');
+select t.ok((select count(*) from storage.objects) = 1, 'owner with MFA sees receipt photos');
+reset role;
+set role anon;
+select t.ok((select count(*) from storage.objects) = 0, 'public key cannot see receipt photos');
+reset role;
+select t.ok((select not public from storage.buckets where id = 'receipts'), 'receipts bucket is private');
+
 -- ===================================================== kitchen
 select t.claims('33333333-3333-3333-3333-333333333333');
 set role authenticated;
