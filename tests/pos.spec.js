@@ -196,7 +196,15 @@ test('a full day at RUMI Café', async ({ page }) => {
     await top(page).locator('input[name=counted]').fill('28.000');
     await modalButton(page, 'Close shift');
     await expect(top(page).locator('#shift-diff')).toHaveText('-OMR 0.300');
+    const dl = page.waitForEvent('download');
+    await modalButton(page, 'Download backup');
+    const backup = JSON.parse(require('fs').readFileSync(await (await dl).path(), 'utf8'));
+    expect(backup.app).toBe('rumi-pos');
+    expect(backup.orders).toHaveLength(5);
+    expect(backup.shifts[0].counted).toBe(28000);
     await modalButton(page, 'Done');
+    await page.locator('.nav [data-v=settings]').click();
+    await expect(page.locator('#bk-status')).not.toContainText('never');
     await expect(page.locator('#shift-pill')).toHaveText('No shift');
   });
 

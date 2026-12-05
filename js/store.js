@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN } from './defaults.js';
 import { hashPin, dayKey } from './util.js';
 
 const LS = {
-  settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter',
+  settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter', lastBackup: 'rumi.lastBackup',
 };
 const read = (k, fallback) => {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
@@ -82,8 +82,20 @@ export async function openShift() {
   return (await allShifts()).find(s => s.status === 'open') || null;
 }
 
+// ---------- storage safety ----------
+/** Ask the browser never to auto-delete our data when the device is low on space. */
+export async function protectStorage() {
+  try {
+    if (!navigator.storage?.persist) return false;
+    return (await navigator.storage.persisted()) || (await navigator.storage.persist());
+  } catch { return false; }
+}
+export const isStorageProtected = async () => { try { return !!(await navigator.storage?.persisted?.()); } catch { return false; } };
+export const lastBackupAt = () => Number(localStorage.getItem('rumi.lastBackup') || 0);
+
 // ---------- backup ----------
 export async function exportBackup() {
+  localStorage.setItem('rumi.lastBackup', String(Date.now()));
   return JSON.stringify({
     app: 'rumi-pos', version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(), staff: getStaff(), menu: getMenu(), counter: read(LS.counter, null),

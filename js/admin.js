@@ -1,7 +1,7 @@
 // Admin: menu manager and settings (café info, VAT, staff, backup, reset).
 import { S, reloadConfig, requireAdmin } from './ctx.js';
-import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, downloadFile, dayKey } from './util.js';
-import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, resetAll } from './store.js';
+import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, downloadFile, dayKey, fmtDateTime } from './util.js';
+import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, resetAll, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
 
 let tab = 'items', catFilter = 'all';
@@ -166,6 +166,7 @@ export function renderSettings(root) {
       <button class="btn primary" id="staff-add">+ Add staff</button></div>
     <div class="card"><h2>Backup &amp; data</h2>
       <p class="muted">All data lives on this device. Download a backup every day and keep it safe (e.g. on Google Drive).</p>
+      <p id="bk-status" class="small"></p>
       <div class="btn-row"><button class="btn primary" id="bk-export">Download backup</button>
       <label class="btn ghost">Restore backup…<input type="file" id="bk-import" accept="application/json,.json" hidden></label></div>
       <hr><h3 class="danger-text">Danger zone</h3>
@@ -199,7 +200,12 @@ export function renderSettings(root) {
       if (await confirmDialog('Delete staff?', `Remove ${st.name}? Their past orders stay.`, 'Delete', true)) { saveStaff(all.filter(x => x !== st)); renderSettings(root); }
     }
   };
-  $('#bk-export', root).onclick = async () => { downloadFile(`rumi-pos-backup-${dayKey()}.json`, await exportBackup()); toast('Backup downloaded'); };
+  const drawBk = async () => {
+    const last = lastBackupAt(), safe = await isStorageProtected();
+    $('#bk-status', root).innerHTML = `Last backup: <b>${last ? fmtDateTime(last) : 'never'}</b><br>Storage: ${safe ? '<b class="ok-text">protected — the browser will not auto-delete it</b>' : '<b class="danger-text">not protected yet</b> (install the app from the Chrome menu, then reopen it)'}`;
+  };
+  drawBk();
+  $('#bk-export', root).onclick = async () => { downloadFile(`rumi-pos-backup-${dayKey()}.json`, await exportBackup()); toast('Backup downloaded'); drawBk(); };
   $('#bk-import', root).onchange = async e => {
     const file = e.target.files[0]; e.target.value = ''; if (!file) return;
     if (!(await confirmDialog('Restore backup?', `Replace ALL data on this device with “${file.name}”?`, 'Restore', true))) return;

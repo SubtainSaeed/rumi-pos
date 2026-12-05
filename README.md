@@ -61,7 +61,13 @@ A simple, friendly point-of-sale app for **RUMI Café**, Mawaleh South Marina, S
 ### End of the day
 1. **Reports → Today → Print Z report** and keep the slip.
 2. **Shift → Close shift**: count all the cash in the drawer, including the float, and type it in. The app shows **expected vs counted**. A difference in red means the drawer is short.
-3. Manager: **Settings → Download backup**, and save the file somewhere safe (e.g. Google Drive).
+3. Tap **Download backup** (it is on the shift-closed screen, and in **Settings**) and move the file into the **RUMI POS Backups** folder on Google Drive.
+
+### Keeping one year of records
+- The app keeps **every order forever** on the tablet. Nothing is deleted automatically, and after you install the app Chrome marks the storage as protected (Settings shows "Storage: protected").
+- Each backup file contains **all** history up to that day, so even one recent file is enough to restore everything.
+- Keep the daily files in a Google Drive folder for at least a year. To restore on a new tablet: **Settings → Restore backup** and pick the newest file.
+- An admin who logs in when the last backup is over a day old gets a reminder.
 
 ### Manager tools
 - **Menu**: add, edit or delete items, prices, categories and modifiers. Use the switch to mark an item **sold out** for the day.

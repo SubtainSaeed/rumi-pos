@@ -1,7 +1,7 @@
 // Shifts: open with a cash float, close with counted cash → expected vs counted.
 import { S } from './ctx.js';
-import { fmt, esc, uid, parseOMR, fmtDateTime } from './util.js';
-import { putShift, allShifts, openShift, allOrders } from './store.js';
+import { fmt, esc, uid, parseOMR, fmtDateTime, downloadFile, dayKey } from './util.js';
+import { putShift, allShifts, openShift, allOrders, exportBackup } from './store.js';
 import { summarize, cashPart } from './calc.js';
 import { $, h, formDialog, toast, openModal, confirmDialog } from './ui.js';
 import { zReportHtml, printHtml } from './print.js';
@@ -98,6 +98,7 @@ async function closeShift(root) {
   </div><p class="muted">${sh.diff === 0 ? 'Drawer balanced. Well done!' : sh.diff < 0 ? 'Cash is short. Please recount and tell the manager.' : 'Cash is over. Please recount and tell the manager.'}</p>`);
   openModal({ title: 'Shift closed', body, actions: [
     { label: 'Print shift report', cls: 'ghost', onClick: () => { printShift(sh, f.sum); return false; } },
+    { label: 'Download backup', cls: 'ghost', onClick: async () => { downloadFile(`rumi-pos-backup-${dayKey()}.json`, await exportBackup()); toast('Backup downloaded — move it to Google Drive'); return false; } },
     { label: 'Done', cls: 'primary' },
   ] });
   document.dispatchEvent(new CustomEvent('shift'));

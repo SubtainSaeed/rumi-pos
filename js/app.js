@@ -1,6 +1,6 @@
 // App shell: login, navigation, clock, service worker.
 import { S, isAdmin, reloadConfig } from './ctx.js';
-import { ensureSeed, getStaff, saveStaff } from './store.js';
+import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders } from './store.js';
 import { esc, hashPin } from './util.js';
 import { $, h, toast, pinPrompt, openModal } from './ui.js';
 import { renderSell } from './sell.js';
@@ -76,6 +76,16 @@ async function enter() {
   drawNav(); drawShiftPill(); tickClock();
   $('#user-chip').onclick = userMenu;
   go(S.view in VIEWS && (!VIEWS[S.view].admin || isAdmin()) ? S.view : 'sell');
+  protectStorage();
+  backupReminder();
+}
+
+/** Remind admins when the last backup is more than a day old and there are sales to lose. */
+async function backupReminder() {
+  if (!isAdmin() || Date.now() - lastBackupAt() < 24 * 3600e3) return;
+  if (!(await allOrders()).some(o => o.status === 'paid')) return;
+  const days = lastBackupAt() ? Math.floor((Date.now() - lastBackupAt()) / 864e5) : null;
+  setTimeout(() => toast(days ? `Last backup was ${days} day${days > 1 ? 's' : ''} ago. Settings → Download backup` : 'No backup yet. Settings → Download backup', 'err'), 1200);
 }
 
 function drawNav() {
