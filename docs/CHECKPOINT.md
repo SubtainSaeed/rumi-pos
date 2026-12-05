@@ -6,7 +6,7 @@ Rollback: `git checkout cp0-local-only` = v1 local-only POS (live on GitHub Page
 |---|---|---|
 | 0 | Rollback tag, audit (docs/SECURITY.md) | done |
 | 1 | Local hardening: PIN lockout+PBKDF2, escape icons, CSP, idle lock | done (tag cp1) |
-| 2 | Supabase schema/RLS/RPC/audit in `supabase/migrations`, tests `supabase/tests` (docker postgres) | todo |
+| 2 | Supabase schema/RLS/RPC/audit in `supabase/migrations`; `supabase/run-tests.sh` (54 checks pass) | done (tag cp2) |
 | 3 | Purchases: heads (default+custom), suppliers, invoices, drawer cash | todo |
 | 4 | Sync: IndexedDB outbox → RPC push (idempotent), pull | todo |
 | 5 | QR menu (`menu/`) from artifact cd1e1ab2…, AR default/EN, order RPC, QR poster | todo |

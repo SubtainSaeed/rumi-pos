@@ -1,0 +1,142 @@
+-- Security + money tests. Run as postgres after the migrations. Any failure aborts (ON_ERROR_STOP).
+\set ON_ERROR_STOP 1
+create schema t;
+grant usage on schema t to anon, authenticated;
+create function t.ok(c boolean, msg text) returns void language plpgsql as
+  $$ begin if c is not true then raise exception 'FAIL: %', msg; end if; raise notice 'ok - %', msg; end $$;
+create function t.expect_err(q text, pat text, msg text) returns void language plpgsql as $$
+begin
+  begin execute q; exception when others then
+    if sqlerrm ~* pat then raise notice 'ok - % (%)', msg, sqlerrm; return; end if;
+    raise exception 'FAIL: % — wrong error: %', msg, sqlerrm;
+  end;
+  raise exception 'FAIL: % — no error raised', msg;
+end $$;
+create function t.claims(sub text, aal text default 'aal1') returns void language sql as
+  $$ select set_config('request.jwt.claims', json_build_object('sub', sub, 'role', 'authenticated', 'aal', aal)::text, false) $$;
+grant execute on all functions in schema t to anon, authenticated;
+
+insert into public.app_users values
+ ('11111111-1111-1111-1111-111111111111','owner','Owner'),
+ ('22222222-2222-2222-2222-222222222222','cashier','Till 1'),
+ ('33333333-3333-3333-3333-333333333333','kitchen','Kitchen'),
+ ('44444444-4444-4444-4444-444444444444','backup','Laptop backup');
+insert into public.menu_categories(id,name_en,name_ar,icon) values ('beef','Beef Smash','برجر لحم','🍔'),('drinks','Drinks','مشروبات','🥤');
+insert into public.modifier_groups(id,name_en,min,max,options) values
+ ('meal','Make it a meal',0,1,'[{"id":"meal-0","name":"Meal with Kinza Cola","price":500}]'),
+ ('sauce','Choose your sauce',1,1,'[{"id":"sauce-sig","name":"Rumi Signature","price":0},{"id":"sauce-chip","name":"Spicy Chipotle","price":0}]');
+insert into public.menu_items(id,cat_id,name_en,name_ar,price,mod_groups) values
+ ('last-dance','beef','Last Dance','لاست دانس',2600,'{meal,sauce}'),('kinza-cola','drinks','Kinza Cola','كينزا كولا',300,'{}');
+
+-- ===================================================== anonymous (QR page)
+set role anon;
+select t.expect_err('select * from public.orders', 'permission denied', 'anon cannot read orders');
+select t.expect_err('select * from public.menu_items', 'permission denied', 'anon cannot read menu table');
+select t.expect_err('select * from public.audit_log', 'permission denied', 'anon cannot read audit');
+select t.expect_err($q$insert into public.public_modifiers(id,name_en,options) values ('x','x','[]')$q$, 'permission denied', 'anon cannot write through the public view');
+select t.expect_err($q$select public.sync_push('{}')$q$, 'permission denied', 'anon cannot push sales');
+select t.expect_err($q$select public.dash_summary(current_date,current_date)$q$, 'permission denied', 'anon cannot read dashboard');
+select t.ok((select count(*) from public.public_menu) = 2, 'anon reads public menu');
+select t.expect_err($q$select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"91234567","carPlate":"12345 A","consent":false,"lines":[{"itemId":"kinza-cola","qty":1}]}')$q$,
+  'consent', 'order needs privacy consent');
+select t.expect_err($q$select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"1234","carPlate":"12345 A","consent":true,"lines":[{"itemId":"kinza-cola","qty":1}]}')$q$,
+  'invalid phone', 'bad phone rejected');
+select t.expect_err($q$select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"91234567","carPlate":"12345 A","consent":true,"lines":[{"itemId":"last-dance","qty":1}]}')$q$,
+  'choose', 'required sauce enforced');
+-- client sends a fake price: server prices from the menu (2600 + meal 500 + 300 = 3400)
+select t.ok((public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"+968 9123 4567","carPlate":"12345 A","consent":true,
+  "lines":[{"itemId":"last-dance","qty":1,"unit":1,"mods":["meal-0","sauce-chip"]},{"itemId":"kinza-cola","qty":1,"price":0}]}') ->> 'total')::bigint = 3400,
+  'server-side pricing ignores client prices');
+select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"91234567","carPlate":"1 A","consent":true,"lines":[{"itemId":"kinza-cola","qty":1}]}');
+select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"91234567","carPlate":"1 A","consent":true,"lines":[{"itemId":"kinza-cola","qty":1}]}');
+select t.expect_err($q$select public.place_online_order('{"firstName":"Ali","lastName":"Said","phone":"91234567","carPlate":"1 A","consent":true,"lines":[{"itemId":"kinza-cola","qty":1}]}')$q$,
+  'too many', 'per-phone rate limit');
+reset role;
+update public.menu_items set sold_out = true where id = 'kinza-cola';
+set role anon;
+select t.expect_err($q$select public.place_online_order('{"firstName":"Sara","lastName":"K","phone":"92222222","carPlate":"9 B","consent":true,"lines":[{"itemId":"kinza-cola","qty":1}]}')$q$,
+  'not available', 'sold-out item refused');
+reset role;
+update public.menu_items set sold_out = false where id = 'kinza-cola';
+
+-- ===================================================== cashier (till)
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select t.ok(public.app_role() = 'cashier', 'cashier role resolved server-side');
+\set order1 '{"id":"aaaaaaaa-0000-0000-0000-000000000001","no":1,"day":"2026-12-05","status":"paid","type":"takeaway","lines":[{"itemId":"last-dance","name":"Last Dance","unit":2600,"qty":2,"mods":[{"id":"sauce-sig","price":0}]},{"itemId":"kinza-cola","name":"Kinza Cola","unit":300,"qty":1,"mods":[]}],"discount":null,"subtotal":5500,"discountAmt":0,"tax":0,"total":5500,"vatRate":0,"payments":[{"method":"cash","amount":5500}],"tendered":10000,"change":4500,"staffName":"Ali","shiftId":"bbbbbbbb-0000-0000-0000-000000000001","createdAt":1764900000000,"paidAt":1764900060000,"kitchenStatus":"new"}'
+select t.ok((public.sync_push(jsonb_build_object('shifts', jsonb_build_array('{"id":"bbbbbbbb-0000-0000-0000-000000000001","status":"open","openedAt":1764890000000,"openedBy":"Ali","float":20000}'::jsonb),
+  'orders', jsonb_build_array(:'order1'::jsonb))) -> 1 ->> 'result') = 'ok', '2× Last Dance + Kinza = 5.500 accepted');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(:'order1'::jsonb))) -> 0 ->> 'result') = 'duplicate', 'resend is idempotent');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(jsonb_set(jsonb_set(:'order1'::jsonb,'{id}','"aaaaaaaa-0000-0000-0000-000000000002"'),'{total}','100')))) -> 0 ->> 'result')
+  like 'rejected:total mismatch%', 'tampered total rejected');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(jsonb_set(jsonb_set(:'order1'::jsonb,'{id}','"aaaaaaaa-0000-0000-0000-000000000003"'),'{payments}','[{"method":"cash","amount":1}]')))) -> 0 ->> 'result')
+  like 'rejected:payments%', 'underpayment rejected');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(jsonb_set(:'order1'::jsonb,'{payments}','[{"method":"card","amount":5500}]')))) -> 0 ->> 'result')
+  = 'rejected:immutable', 'paid order cannot be rewritten');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(jsonb_set(:'order1'::jsonb,'{status}','"void"')))) -> 0 ->> 'result')
+  = 'rejected:void without reason', 'void needs a reason');
+-- 10% discount + 5% VAT exclusive: 5500 - 550 = 4950, VAT 248 (247.5 → 248), total 5198
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(:'order1'::jsonb,
+  '{id}','"aaaaaaaa-0000-0000-0000-000000000004"'),'{discount}','{"type":"pct","value":10}'),'{discountAmt}','550'),'{vatRate}','5'),'{vatInclusive}','false'),
+  '{tax}','248'),'{total}','5198'),'{payments}','[{"method":"card","amount":5198}]') - 'tendered' - 'change'))) -> 0 ->> 'result') = 'ok', 'discount + VAT recomputed server-side');
+select t.ok((public.sync_push(jsonb_build_object('purchases', jsonb_build_array('{"id":"cccccccc-0000-0000-0000-000000000001","day":"2026-12-05","headId":"vegetables","description":"Tomatoes","amount":3200,"method":"cash_drawer","shiftId":"bbbbbbbb-0000-0000-0000-000000000001","staffName":"Ali","createdAt":1764900100000}'::jsonb))) -> 0 ->> 'result') = 'ok',
+  'purchase recorded');
+select t.ok((public.sync_push(jsonb_build_object('purchases', jsonb_build_array('{"id":"cccccccc-0000-0000-0000-000000000002","day":"2026-12-05","headId":"nope","amount":100,"method":"bank","createdAt":1764900100000}'::jsonb))) -> 0 ->> 'result') = 'rejected:unknown head',
+  'unknown purchase head rejected');
+-- close shift: server expected = float 20.000 + cash 5.500 − drawer purchase 3.200 = 22.300
+select public.sync_push(jsonb_build_object('shifts', jsonb_build_array('{"id":"bbbbbbbb-0000-0000-0000-000000000001","status":"closed","closedAt":1764930000000,"closedBy":"Ali","counted":22000,"expected":22300}'::jsonb)));
+select t.ok((select count(*) from public.audit_log) = 0, 'cashier cannot read the audit log');
+select t.expect_err($q$select public.dash_summary(current_date,current_date)$q$, 'forbidden', 'cashier cannot open owner dashboard');
+select t.expect_err($q$select public.import_orders(gen_random_uuid(),'old','f',jsonb_build_array(),'x')$q$, 'forbidden', 'cashier cannot import');
+select t.expect_err($q$update public.orders set total = 0$q$, 'permission denied', 'no direct table writes');
+select t.ok((select count(*) from public.online_orders where status = 'pending') = 3, 'cashier sees pending QR orders');
+select t.ok((public.decide_online_order((select id from public.online_orders order by code limit 1), true, 'Ali') ->> 'status') = 'accepted', 'cashier accepts QR order');
+reset role;
+select t.ok((select expected_server from public.shifts) = 22300 and (select diff from public.shifts) = -300, 'server recomputes expected cash incl. drawer purchase');
+insert into public.orders(id,no,day,status,type,lines,subtotal,discount_amt,tax,total,created_at)
+  values (gen_random_uuid(),9,current_date - 30,'paid','takeaway','[]',1,0,0,1,now() - interval '30 days');
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select t.ok((select count(*) from public.orders where day < current_date - 2) = 0, 'cashier cannot read old sales history');
+reset role;
+
+-- ===================================================== kitchen
+select t.claims('33333333-3333-3333-3333-333333333333');
+set role authenticated;
+select public.set_kitchen_status('aaaaaaaa-0000-0000-0000-000000000001', 'preparing');
+select t.expect_err($q$select public.sync_push('{}')$q$, 'forbidden', 'kitchen cannot push sales');
+select t.ok((select count(*) from public.purchases) = 0, 'kitchen cannot see purchases');
+reset role;
+select t.ok((select kitchen_status from public.orders where id = 'aaaaaaaa-0000-0000-0000-000000000001') = 'preparing', 'kitchen status updated');
+
+-- ===================================================== owner: MFA enforced
+select t.claims('11111111-1111-1111-1111-111111111111', 'aal1');
+set role authenticated;
+select t.expect_err($q$select public.dash_summary('2026-12-01','2026-12-31')$q$, 'mfa required', 'owner without MFA is blocked');
+select t.ok((select count(*) from public.orders) = 0, 'owner without MFA sees no sales');
+select t.claims('11111111-1111-1111-1111-111111111111', 'aal2');
+select t.ok((public.dash_summary('2026-12-05','2026-12-05') ->> 'sales')::bigint = 10698 and (public.dash_summary('2026-12-05','2026-12-05') ->> 'expenses')::bigint = 3200,
+  'owner (MFA) dashboard: sales 10.698, expenses 3.200');
+select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000001','oldpos','sales.csv','[{"ref":"A1","day":"2025-12-01","total":4200},{"ref":"A2","day":"2025-12-01","total":800,"payMethod":"card"},{"ref":"bad","total":5}]','Owner') ->> 'imported')::int = 2,
+  'import: valid rows in, bad row rejected');
+select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000001','oldpos','sales.csv','[{"ref":"A1","day":"2025-12-01","total":4200}]','Owner') ->> 'duplicates')::int = 1,
+  'import: re-import deduplicated');
+select t.ok((select count(*) from public.audit_log) > 5, 'owner (MFA) reads audit log');
+reset role;
+
+-- ===================================================== immutability & privacy
+select t.expect_err('update public.audit_log set action = $$x$$', 'append-only', 'audit log cannot be edited (even by postgres)');
+select t.expect_err('delete from public.audit_log', 'append-only', 'audit log cannot be deleted');
+update public.online_orders set created_at = now() - interval '100 days';
+select t.claims('44444444-4444-4444-4444-444444444444');
+set role authenticated;
+select t.ok(public.purge_customer_pii(90) = 3, 'customer details erased after 90 days');
+select public.record_backup_run(true, 10, 1000, 'test');
+reset role;
+select t.ok((select count(*) from public.online_orders where phone is not null) = 0, 'no phone numbers kept');
+select t.ok(not exists (select 1 from information_schema.role_table_grants where grantee in ('anon','authenticated')
+  and privilege_type in ('INSERT','UPDATE','DELETE','TRUNCATE') and table_schema = 'public'), 'no table write grants to client roles');
+select t.ok(not exists (select 1 from information_schema.routine_privileges where grantee = 'anon' and routine_schema = 'public'
+  and routine_name not in ('place_online_order','online_order_status')), 'anon can execute only the 2 public functions');
+select t.ok(not exists (select 1 from pg_tables where schemaname = 'public' and not rowsecurity), 'RLS on every table');
+\echo ALL SECURITY TESTS PASSED
