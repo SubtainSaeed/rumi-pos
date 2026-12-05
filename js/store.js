@@ -37,6 +37,29 @@ export function applyCloudConfig(cfg) {
   return done;
 }
 
+/** Sales, purchases and money entries made on other devices (downloaded from the cloud). New ones are saved as they are,
+ *  a void/refund done elsewhere is applied to the local copy; nothing is queued back (the cloud already has them). */
+export async function mergeCloudRecords({ orders = [], purchases = [], ledger = [] }) {
+  const changed = [], DONE = ['void', 'refunded'];
+  for (const [store, list] of [['orders', orders], ['purchases', purchases], ['ledger', ledger]]) {
+    if (!list.length) continue;
+    let n = 0;
+    await tx(store, 'readwrite', s => {
+      for (const r of list) {
+        const g = s.get(r.id);
+        g.onsuccess = () => {
+          const l = g.result;
+          if (!l) { s.put({ ...r, fromCloud: true }); n++; }
+          else if (DONE.includes(r.status) && !DONE.includes(l.status)) { s.put({ ...l, status: r.status, voidReason: r.voidReason, voidBy: r.voidBy, voidAt: r.voidAt }); n++; }
+        };
+      }
+    });
+    if (n) changed.push(store);
+  }
+  changed.forEach(k => notify(k));
+  return changed;
+}
+
 // ---------- activity log: every config save records who added / changed / removed what ----------
 let actorOf = () => null, quiet = false;
 export const setActorSource = fn => { actorOf = fn; };

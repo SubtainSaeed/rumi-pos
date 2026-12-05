@@ -109,11 +109,13 @@ select t.ok((public.decide_online_order((select id from public.online_orders ord
 reset role;
 select t.ok((select expected_server from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000002') = 6000, 'server expected cash takes off the bank deposit');
 select t.ok((select expected_server from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000001') = 22300 and (select diff from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000001') = -300, 'server recomputes expected cash incl. drawer purchase');
-insert into public.orders(id,no,day,status,type,lines,subtotal,discount_amt,tax,total,created_at)
-  values (gen_random_uuid(),9,current_date - 30,'paid','takeaway','[]',1,0,0,1,now() - interval '30 days');
+insert into public.orders(id,no,day,status,type,lines,subtotal,discount_amt,tax,total,created_at) values
+  (gen_random_uuid(),9,current_date - 70,'paid','takeaway','[]',1,0,0,1,now() - interval '70 days'),
+  (gen_random_uuid(),8,current_date - 25,'paid','takeaway','[]',1,0,0,1,now() - interval '25 days');
 select t.claims('22222222-2222-2222-2222-222222222222');
 set role authenticated;
-select t.ok((select count(*) from public.orders where day < current_date - 2) = 0, 'cashier cannot read old sales history');
+select t.ok((select count(*) from public.orders where day = current_date - 25) = 1, 'till reads this and last month (every device shows the café''s sales)');
+select t.ok((select count(*) from public.orders where day < (date_trunc('month', current_date) - interval '1 month')::date) = 0, 'till cannot read older sales history');
 reset role;
 
 -- ===== staff roles + activity log (0007)

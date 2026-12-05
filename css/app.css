@@ -70,6 +70,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); outline: 
 .avatar.sm { width: 34px; height: 34px; font-size: 1.1rem; }
 .hint { margin-top: 1.6rem; color: #eadcf0; }
 .hint b { color: var(--gold-l); }
+.login-join { margin-top: 1.4rem; color: #eadcf0; border-color: rgba(255,255,255,.35); background: transparent; }
 
 /* top bar */
 #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }

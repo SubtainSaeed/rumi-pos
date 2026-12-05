@@ -1102,3 +1102,50 @@ test('login: a cashier is asked to open the shift, admins are not', async ({ pag
   await pin(page, '3691'); await pin(page, '3691'); // first login: own new PIN
   await expect(top(page)).toContainText('Open shift');
 });
+
+test('new phone joins from the login screen; sales, purchases and voids from other devices show up within seconds', async ({ page }) => {
+  const day = await page.evaluate(() => null) || new Date().toISOString().slice(0, 10);
+  const order = (no, total, extra = {}) => ({ id: crypto.randomUUID(), no, day, status: 'paid', source: 'pos', type: 'takeaway', table_no: '', customer: {},
+    lines: [{ itemId: 'kinza', name: 'Kinza', catId: 'drinks', catName: 'Drinks', unit: total, qty: 1, mods: [], note: '' }], discount: null, subtotal: total, discount_amt: 0, tax: 0, total,
+    vat_rate: 0, vat_inclusive: true, payments: [{ method: 'card', amount: total }], tendered: 0, change_amt: 0, staff_id: 'tayyab', staff_name: 'tayyab',
+    shift_id: crypto.randomUUID(), created_at: new Date().toISOString(), paid_at: new Date().toISOString(), kitchen_status: 'new', kitchen_at: {}, ...extra });
+  const cloud = { settings: [], staff: [], menu_categories: [], modifier_groups: [], menu_items: [], purchase_heads: [], suppliers: [],
+    orders: [order(1, 1800), order(2, 2600)],
+    purchases: [{ id: crypto.randomUUID(), day, head_id: 'meat', supplier_id: null, description: 'Chicken 6Kg', invoice_no: '', amount: 10350, method: 'bank', shift_id: null, staff_name: 'tayyab', created_at: new Date().toISOString(), status: 'active' }],
+    ledger: [] };
+  const gets = [];
+  await page.route(/supabase\.co\//, async r => {
+    const u = r.request().url(), name = u.split('/').pop().split('?')[0];
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: 'a', refresh_token: 'r', expires_in: 3600 } });
+    if (r.request().method() === 'GET') { gets.push(decodeURIComponent(u)); return r.fulfill({ json: cloud[name] || [] }); }
+    if (name === 'sync_push') return r.fulfill({ json: [] });
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await page.goto('/');
+  cloud.staff = await page.evaluate(async () => {
+    const h = await (await import('/js/util.js')).hashPin('4321');
+    return [{ id: 'subtain', name: 'subtain', role: 'super', pin_hash: h, must_change: false, active: true },
+      { id: 'tayyab', name: 'tayyab', role: 'admin', pin_hash: h, must_change: false, active: true }];
+  });
+  // a fresh phone: no Admin login needed to join
+  await page.locator('#join-cafe').click();
+  await top(page).locator('input[name=email]').fill('till@example.com');
+  await top(page).locator('input[name=password]').fill('x');
+  await modalButton(page, 'Connect');
+  await expect(page.locator('.staff-tile')).toHaveCount(2, { timeout: 10000 });
+  await expect(page.locator('#join-cafe')).toHaveCount(0);
+  const local = () => page.evaluate(async () => { const st = await import('/js/store.js'); const o = await st.allOrders();
+    return { orders: o.length, paid: o.filter(x => x.status === 'paid').reduce((s, x) => s + x.total, 0), purchases: (await st.allPurchases()).length, queued: (await st.outboxAll()).filter(e => e.kind === 'order').length }; });
+  await expect.poll(local).toEqual({ orders: 2, paid: 4400, purchases: 1, queued: 0 }); // nothing sent back
+  // the admin logs in (no shift prompt) and sees the café's sales, not on the kitchen screen
+  await page.locator('.staff-tile', { hasText: 'subtain' }).click(); await pin(page, '4321');
+  await expect(page.locator('.modal-back')).toHaveCount(0);
+  await page.locator('.nav [data-v=kitchen]').click();
+  await expect(page.locator('.v-kitchen')).not.toContainText('#1');
+  // Tayyab sells again and voids order #1 on the tablet: the phone follows on its next sync
+  cloud.orders = [{ ...cloud.orders[0], status: 'void', void_reason: 'wrong item', void_by: 'tayyab', void_at: new Date().toISOString() }, cloud.orders[1], order(3, 1400)];
+  await page.evaluate(async () => { const c = JSON.parse(localStorage.getItem('rumi.cloud')); c.recPulledAt = 0; localStorage.setItem('rumi.cloud', JSON.stringify(c)); (await import('/js/sync.js')).syncNow(); });
+  await expect.poll(local).toEqual({ orders: 3, paid: 4000, purchases: 1, queued: 0 });
+  // after the first full download only new rows and voids are asked for
+  expect(gets.filter(u => u.includes('/orders?')).at(-1)).toContain('or=(received_at.gt.');
+});

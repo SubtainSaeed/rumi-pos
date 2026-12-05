@@ -2,13 +2,13 @@
 import { S, isAdmin, reloadConfig, checkPin } from './ctx.js';
 import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders, onChange } from './store.js';
 import { esc, hashPin, ROLE_LABEL } from './util.js';
-import { $, h, toast, pinPrompt, openModal } from './ui.js';
+import { $, h, toast, pinPrompt, openModal, formDialog } from './ui.js';
 import { renderSell } from './sell.js';
 import { renderOrders, renderKitchen } from './orders.js';
 import { renderShift, loadShift, openShiftDialog } from './shift.js';
 import { renderReports } from './reports.js';
 import { renderPurchases } from './purchases.js';
-import { startSync, isConfigured } from './sync.js';
+import { startSync, isConfigured, connect, syncState } from './sync.js';
 import { drawOnlineBadge, showOnlineOrders } from './online.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
 import { renderActivity } from './activity.js';
@@ -47,7 +47,9 @@ function showLogin() {
       <h1>Who is working?</h1>
       <div class="staff-list">${staff.map(st => `<button class="staff-tile" data-id="${st.id}"><span class="avatar" aria-hidden="true">${esc(st.name[0] || '?').toUpperCase()}</span><span>${esc(st.name)}</span><small>${ROLE_LABEL[st.role] || 'Cashier'}</small></button>`).join('')}</div>
       ${staff.some(s => s.mustChange && s.id === 'admin') ? '<p class="hint">First time? Tap <b>Admin</b> and use PIN <b>1234</b>. You will choose a new PIN straight away.</p>' : ''}
+      ${isConfigured() ? '' : '<button class="btn ghost small login-join" id="join-cafe">Café already set up on another device? Connect this device</button>'}
     </div></main>`;
+  app.querySelector('#join-cafe')?.addEventListener('click', joinCafe);
   app.querySelector('.staff-list').onclick = async e => {
     const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return;
     const st = getStaff().find(x => x.id === id);
@@ -66,6 +68,19 @@ function showLogin() {
     await enter();
     if (!S.shift && !isAdmin()) openShiftDialog(); // admins only look in; the cashier opens the shift with the real cash float
   };
+}
+
+/** A new phone / tablet joins the café: sign in with the till account; staff, menu and sales then come from the cloud. */
+async function joinCafe() {
+  const cfg = self.RUMI_CLOUD || {};
+  const r = await formDialog('Connect this device', [
+    { name: 'email', label: 'Till account email', type: 'email', required: true },
+    { name: 'password', label: 'Till account password', type: 'password', required: true },
+  ], 'Connect', async x => { try { await connect(cfg.url, cfg.anonKey, x.email, x.password); return syncState.error || null; } catch (e) { return e.message; } });
+  if (!r) return;
+  if (!syncStarted) { syncStarted = true; startSync(); }
+  toast('Connected — staff and sales are coming from the café');
+  showLogin();
 }
 
 let syncStarted = false;

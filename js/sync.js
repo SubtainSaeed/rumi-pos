@@ -1,7 +1,7 @@
 // Cloud sync: every finished order / purchase / shift goes into an IndexedDB outbox and is pushed to Supabase
 // (rpc sync_push). The server de-duplicates by id, so retries are safe (idempotent). Config (menu, staff,
 // heads, suppliers, settings) is pushed first when it changed, so purchases never reference unknown heads.
-import { getReceipt, allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange, fromCloudBackup, applyCloudConfig } from './store.js';
+import { getReceipt, allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange, fromCloudBackup, applyCloudConfig, mergeCloudRecords } from './store.js';
 
 const URL_RE = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,7 +71,7 @@ const ticketLabel = o => o.customer?.carPlate ? `${o.customer.name || ''} · ${o
 const ticket = o => ({ id: o.id, no: o.no, source: o.source === 'online' ? 'online' : 'pos', label: ticketLabel(o), status: o.kitchenStatus,
   lines: o.lines.map(l => ({ qty: l.qty, name: l.name, mods: l.mods.map(m => m.name), note: l.note || '' })) });
 async function syncTickets() {
-  const recent = (await allOrders()).filter(o => o.kitchenStatus && ['paid', 'held'].includes(o.status) && Date.now() - o.createdAt < 864e5);
+  const recent = (await allOrders()).filter(o => !o.fromCloud && o.kitchenStatus && ['paid', 'held'].includes(o.status) && Date.now() - o.createdAt < 864e5);
   if (!recent.length) return;
   const sent = getCloud().ktSent || {};
   const todo = recent.filter(o => sent[o.id] !== o.kitchenStatus + o.lines.length);
@@ -105,10 +105,11 @@ export async function decideOnline(id, accept, staff, reason) {
 
 // ---------- config made on other devices (staff, menu, settings, purchase heads, suppliers) ----------
 const hashOf = v => { const t = JSON.stringify(v ?? null); let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return h; };
-/** Downloads the café config at most once a minute (always when forced). Returns false while the cloud has none yet. */
+const PULL_EVERY = 14000; // laptop, tablet and phone stay in step within about 15 seconds
+/** Downloads the café config (always when forced). Returns false while the cloud has none yet. */
 async function pullConfig(force) {
   const c = getCloud();
-  if (!force && Date.now() - (c.cfgPulledAt || 0) < 60000) return true;
+  if (!force && Date.now() - (c.cfgPulledAt || 0) < PULL_EVERY) return true;
   const [settings, staff, menu_categories, modifier_groups, menu_items, purchase_heads, suppliers] = await Promise.all(['settings?select=key,value',
     'staff?select=id,name,role,pin_hash,must_change,active', 'menu_categories?select=*', 'modifier_groups?select=*', 'menu_items?select=*',
     'purchase_heads?select=*', 'suppliers?select=*'].map(rest));
@@ -126,6 +127,20 @@ async function pullConfig(force) {
   for (const k in changed) if (!applied.includes(k)) delete next[k]; // not applied (local change waiting): try again next time
   saveCloud({ ...getCloud(), cfgPulledAt: Date.now(), cfgSeen: { ...seen, ...next } });
   return true;
+}
+
+// ---------- sales / purchases / money entries made on other devices ----------
+/** This month and last month (what a till may read). After the first full download only new rows and new voids are fetched. */
+async function pullRecords() {
+  const c = getCloud();
+  if (Date.now() - (c.recPulledAt || 0) < PULL_EVERY) return;
+  const d = new Date(), from = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+  const fromDay = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-01`;
+  const startedAt = new Date(Date.now() - 120000).toISOString(); // 2 min overlap: a slow clock never skips a row
+  const since = c.recSince && c.recFrom === fromDay ? `&or=${encodeURIComponent(`(received_at.gt.${c.recSince},void_at.gt.${c.recSince})`)}` : '';
+  const [orders, purchases, ledger] = await Promise.all(['orders', 'purchases', 'ledger'].map(t => rest(`${t}?select=*&day=gte.${fromDay}${since}`)));
+  await mergeCloudRecords(fromCloudBackup({ tables: { orders, purchases, ledger } }));
+  saveCloud({ ...getCloud(), recPulledAt: Date.now(), recSince: startedAt, recFrom: fromDay });
 }
 
 async function pushConfig(staffName) {
@@ -212,6 +227,7 @@ export function syncNow(staffName) {
           }
         }
       }
+      await pullRecords();
       await syncOnline();
       await syncTickets();
       Object.assign(syncState, { last: Date.now(), error: '' });
@@ -232,6 +248,6 @@ export function startSync() {
   const kick = () => { clearTimeout(timer); timer = setTimeout(() => syncNow(), 3000); };
   onChange(k => { if (['orders', 'purchases', 'shifts', 'ledger', 'activity', 'config'].includes(k)) kick(); });
   addEventListener('online', kick);
-  setInterval(() => syncNow(), 20000);
+  setInterval(() => syncNow(), 15000);
   kick();
 }

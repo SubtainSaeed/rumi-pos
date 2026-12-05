@@ -97,7 +97,7 @@ export async function renderKitchen(root) {
 
 async function drawKitchen() {
   const kds = $('.kds'); if (!kds) return;
-  const list = (await allOrders()).filter(o => ['paid', 'held'].includes(o.status) && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= bizDay(Date.now() - 864e5))
+  const list = (await allOrders()).filter(o => !o.fromCloud && ['paid', 'held'].includes(o.status) && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= bizDay(Date.now() - 864e5))
     .sort((a, b) => (a.paidAt || a.createdAt) - (b.paidAt || b.createdAt));
   for (const s of FLOW.slice(0, 3)) {
     const mine = list.filter(o => (o.kitchenStatus || 'new') === s);
