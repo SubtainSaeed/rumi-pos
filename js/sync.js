@@ -1,7 +1,7 @@
 // Cloud sync: every finished order / purchase / shift goes into an IndexedDB outbox and is pushed to Supabase
 // (rpc sync_push). The server de-duplicates by id, so retries are safe (idempotent). Config (menu, staff,
 // heads, suppliers, settings) is pushed first when it changed, so purchases never reference unknown heads.
-import { getReceipt, allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
+import { getReceipt, allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange, fromCloudBackup, applyCloudConfig } from './store.js';
 
 const URL_RE = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,8 +30,12 @@ export async function connect(url, anonKey, email, password) {
   if (!URL_RE.test(url)) throw new Error('Project URL must look like https://xxxx.supabase.co');
   saveCloud({ ...getCloud(), url, anonKey: anonKey.trim(), email: email.trim(), rejected: [] });
   await auth({ email: email.trim(), password }, 'password');
+  // a café already set up on another device: take its staff, menu and settings instead of uploading this device's
+  // factory ones (which would switch the real staff off and bring back the default Admin)
+  clearConfigDirty();
+  const joined = await pullConfig(true);
   await queueAll(); // first connection uploads all existing history
-  saveCloud({ ...getCloud(), configDirtyAll: true });
+  if (!joined) saveCloud({ ...getCloud(), configDirtyAll: true }); // first device: the cloud takes this one's config
   return syncNow();
 }
 export function disconnect() { const c = getCloud(); saveCloud({ url: c.url, anonKey: c.anonKey }); emit(); }
@@ -97,6 +101,31 @@ export async function decideOnline(id, accept, staff, reason) {
   const r = await rpc('decide_online_order', { p_id: id, p_accept: accept, p_staff: staff, p_reason: reason || null });
   syncState.online = syncState.online.filter(x => x.id !== id); emit();
   return r;
+}
+
+// ---------- config made on other devices (staff, menu, settings, purchase heads, suppliers) ----------
+const hashOf = v => { const t = JSON.stringify(v ?? null); let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return h; };
+/** Downloads the café config at most once a minute (always when forced). Returns false while the cloud has none yet. */
+async function pullConfig(force) {
+  const c = getCloud();
+  if (!force && Date.now() - (c.cfgPulledAt || 0) < 60000) return true;
+  const [settings, staff, menu_categories, modifier_groups, menu_items, purchase_heads, suppliers] = await Promise.all(['settings?select=key,value',
+    'staff?select=id,name,role,pin_hash,must_change,active', 'menu_categories?select=*', 'modifier_groups?select=*', 'menu_items?select=*',
+    'purchase_heads?select=*', 'suppliers?select=*'].map(rest));
+  const cfg = fromCloudBackup({ tables: { settings, staff, menu_categories, modifier_groups, menu_items, purchase_heads, suppliers } });
+  if (!cfg.staff.length) return false; // nothing set up in the cloud yet
+  const got = { staff: cfg.staff };
+  if (Object.keys(cfg.settings || {}).length) got.settings = cfg.settings;
+  if (cfg.menu) got.menu = cfg.menu;
+  if (cfg.heads.length) got.heads = cfg.heads;
+  got.suppliers = cfg.suppliers;
+  // apply only what changed in the cloud since the last download, so local screens are not redrawn for nothing
+  const seen = force ? {} : (c.cfgSeen || {}), next = {}, changed = {};
+  for (const k in got) { next[k] = hashOf(got[k]); if (seen[k] !== next[k]) changed[k] = got[k]; }
+  const applied = applyCloudConfig(changed);
+  for (const k in changed) if (!applied.includes(k)) delete next[k]; // not applied (local change waiting): try again next time
+  saveCloud({ ...getCloud(), cfgPulledAt: Date.now(), cfgSeen: { ...seen, ...next } });
+  return true;
 }
 
 async function pushConfig(staffName) {
@@ -166,6 +195,7 @@ export function syncNow(staffName) {
   running = (async () => {
     try {
       await pushConfig(staffName);
+      await pullConfig();
       let entries = await outboxAll();
       for (const e of entries.filter(x => !UUID_RE.test(x.rec.id || ''))) { reject(e, 'rejected:invalid id'); await outboxDelete(e.key, e.v); }
       entries = (await outboxAll()).sort((a, b) => a.seq - b.seq);

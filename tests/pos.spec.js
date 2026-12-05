@@ -438,6 +438,7 @@ test('QR order: cashier accepts → kitchen ticket → paid at car → closed on
     if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: 'a', refresh_token: 'r', expires_in: 3600 } });
     if (u.includes('/online_orders')) return r.fulfill({ json: pending });
     if (u.includes('/kitchen_tickets')) return r.fulfill({ json: tickets });
+    if (r.request().method() === 'GET') return r.fulfill({ json: [] }); // config tables: nothing set up in the cloud
     const body = r.request().postDataJSON();
     if (name === 'decide_online_order') { pending = []; return r.fulfill({ json: { id: q.id, status: 'accepted' } }); }
     if (name === 'kitchen_upsert') { body.p.forEach(t => { tickets = tickets.filter(x => x.id !== t.id).concat({ id: t.id, status: t.status }); }); return r.fulfill({ status: 204, body: '' }); }
@@ -1006,4 +1007,60 @@ test('go-live: test data removed, Pralix 1–5 Dec loaded with its purchase head
   await page.locator('.nav [data-v=settings]').click();
   await expect(page.locator('#golive-card')).toContainText('Done on');
   await expect(page.locator('#golive-go')).toHaveCount(0);
+});
+
+test('second device: joining the café cloud takes its staff, menu and settings, never uploads its factory Admin', async ({ page }) => {
+  const cloud = {
+    settings: [{ key: 'cafe', value: { cafeName: 'RUMI Café', phone: '98183175', hours: [['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['16:00', '01:00'], ['12:00', '00:00']] } }],
+    staff: [], menu_categories: [{ id: 'drinks', name_en: 'Drinks', name_ar: '', icon: '🥤', sort: 1, active: true }],
+    modifier_groups: [], menu_items: [{ id: 'kinza', cat_id: 'drinks', name_en: 'Kinza', name_ar: '', desc_en: '', desc_ar: '', price: 300, sold_out: false, mod_groups: [], image: null, sort: 1, popular: false, active: true }],
+    purchase_heads: [{ id: 'px-rent', name_en: 'Rent', name_ar: '', is_default: false, active: true, sort: 1 }], suppliers: [],
+  };
+  const pushed = [];
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url(), name = u.split('/').pop().split('?')[0];
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: 'a', refresh_token: 'r', expires_in: 3600 } });
+    if (r.request().method() === 'GET') return r.fulfill({ json: cloud[name] || [] });
+    pushed.push(name);
+    if (name === 'sync_push') return r.fulfill({ json: [] });
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await page.goto('/');
+  // the café's real staff, set up on the laptop (PIN 4321 for subtain)
+  cloud.staff = await page.evaluate(async () => {
+    const { hashPin } = await import('/js/util.js'); const h = await hashPin('4321');
+    return [{ id: 'subtain', name: 'subtain', role: 'super', pin_hash: h, must_change: false, active: true },
+      { id: 'saud', name: 'saud', role: 'admin', pin_hash: h, must_change: false, active: true },
+      { id: 'admin', name: 'Admin', role: 'admin', pin_hash: h, must_change: false, active: false }];
+  });
+  // a fresh phone: only the factory Admin
+  await expect(page.locator('.staff-tile')).toHaveCount(1);
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('0.000');
+  await modalButton(page, 'Open shift');
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#sy-on').click();
+  const m = top(page);
+  await m.locator('input[name=url]').fill('https://demo.supabase.co');
+  await m.locator('input[name=anonKey]').fill('anon');
+  await m.locator('input[name=email]').fill('till@example.com');
+  await m.locator('input[name=password]').fill('x');
+  await modalButton(page, 'Connect');
+  // the factory Admin is gone: back to the login screen with the café's own staff
+  await expect(page.locator('.staff-tile')).toHaveCount(2, { timeout: 10000 });
+  await expect(page.locator('.login')).toContainText('subtain');
+  await expect(page.locator('.login')).toContainText('Super admin');
+  expect(pushed).not.toContain('push_config'); // never overwrote the cloud with factory config
+  const local = await page.evaluate(async () => { const st = await import('/js/store.js'); return { menu: st.getMenu().items.map(i => i.name), heads: st.getHeads().map(h => h.id), cafe: st.getSettings().phone }; });
+  expect(local).toEqual({ menu: ['Kinza'], heads: ['px-rent'], cafe: '98183175' });
+  // the café's PIN works on the phone
+  await page.locator('.staff-tile', { hasText: 'subtain' }).click();
+  await pin(page, '4321');
+  await expect(page.locator('#user-chip')).toContainText('subtain');
+  // a new staff member added on the laptop shows up here by itself
+  cloud.staff = [...cloud.staff, { ...cloud.staff[1], id: 'tayyab', name: 'tayyab' }];
+  await page.evaluate(async () => { const c = JSON.parse(localStorage.getItem('rumi.cloud')); c.cfgPulledAt = 0; localStorage.setItem('rumi.cloud', JSON.stringify(c)); (await import('/js/sync.js')).syncNow(); });
+  await expect.poll(() => page.evaluate(async () => (await import('/js/store.js')).getStaff().map(s => s.name).join())).toBe('subtain,saud,tayyab');
+  expect(pushed).not.toContain('push_config');
 });

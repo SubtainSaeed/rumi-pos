@@ -1,6 +1,6 @@
 // App shell: login, navigation, clock, service worker.
 import { S, isAdmin, reloadConfig, checkPin } from './ctx.js';
-import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders } from './store.js';
+import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders, onChange } from './store.js';
 import { esc, hashPin, ROLE_LABEL } from './util.js';
 import { $, h, toast, pinPrompt, openModal } from './ui.js';
 import { renderSell } from './sell.js';
@@ -8,7 +8,7 @@ import { renderOrders, renderKitchen } from './orders.js';
 import { renderShift, loadShift, openShiftDialog } from './shift.js';
 import { renderReports } from './reports.js';
 import { renderPurchases } from './purchases.js';
-import { startSync } from './sync.js';
+import { startSync, isConfigured } from './sync.js';
 import { drawOnlineBadge, showOnlineOrders } from './online.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
 import { renderActivity } from './activity.js';
@@ -32,6 +32,8 @@ async function start() {
   const sid = sessionStorage.getItem('rumi.session');
   const st = sid && getStaff().find(x => x.id === sid && !x.mustChange);
   if (st) { S.user = st; await enter(); } else showLogin();
+  // a connected device keeps its staff and menu up to date even before anyone logs in
+  if (isConfigured() && !syncStarted) { syncStarted = true; startSync(); }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
@@ -67,6 +69,17 @@ function showLogin() {
 }
 
 let syncStarted = false;
+
+// staff / menu / settings changed on another device and downloaded: show them here
+onChange(k => { if (k === 'config-cloud') { reloadConfig(); showCloudConfig(); } });
+function showCloudConfig() {
+  if (document.querySelector('.modal-back')) { setTimeout(showCloudConfig, 1500); return; } // never redraw under an open dialog
+  if (!S.user) { if (document.querySelector('main.login')) showLogin(); return; }
+  const me = getStaff().find(x => x.id === S.user.id);
+  if (!me) { toast('Your account was removed on another device', 'err'); showLogin(); return; }
+  S.user = me;
+  if (['sell', 'menu'].includes(S.view)) go(S.view);
+}
 async function enter() {
   await loadShift();
   if (!syncStarted) { syncStarted = true; startSync(); }

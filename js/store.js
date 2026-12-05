@@ -24,6 +24,19 @@ export const getStaff = () => read(LS.staff, []);
 export const getHeads = () => read(LS.heads, null) || DEFAULT_HEADS.map(h => ({ ...h }));
 export const getSuppliers = () => read(LS.suppliers, []);
 
+/** Config downloaded from the cloud (made on another device): saved without marking it changed here and without
+ *  activity entries (they were logged on the device where the change was made). Kinds with unsent local changes are
+ *  left alone: they are pushed first and come back on the next download. */
+export function applyCloudConfig(cfg) {
+  const dirty = configDirty(), done = [];
+  for (const k of ['settings', 'staff', 'menu', 'heads', 'suppliers']) {
+    if (cfg[k] === undefined || dirty[k]) continue;
+    write(LS[k], cfg[k]); done.push(k);
+  }
+  if (done.length) notify('config-cloud');
+  return done;
+}
+
 // ---------- activity log: every config save records who added / changed / removed what ----------
 let actorOf = () => null, quiet = false;
 export const setActorSource = fn => { actorOf = fn; };
