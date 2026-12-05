@@ -310,6 +310,8 @@ test('cloud sync: offline queue, retry, idempotent push, bad record isolated', a
     if (url.includes('/auth/v1/token')) { server.logins++; return route.fulfill({ json: { access_token: 'a' + server.logins, refresh_token: 'r', expires_in: 3600 } }); }
     const body = route.request().postDataJSON();
     if (url.endsWith('/rpc/push_config')) { server.config++; return route.fulfill({ status: 204, body: '' }); }
+    if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+    if (!url.endsWith('/rpc/sync_push')) return route.fulfill({ status: 204, body: '' });
     server.calls++;
     const p = body.p, res = [];
     if (p.purchases.some(x => x.description === 'POISON')) return route.fulfill({ status: 400, json: { message: 'invalid input syntax' } });
@@ -422,4 +424,141 @@ test('QR menu: Arabic default, English toggle, sauce required, order placed and 
     lines: [{ itemId: 'rumi-classic', qty: 1, mods: ['meal-1', 'sauce-chip'] }] });
   status = 'accepted';
   await expect(page.locator('#stTitle')).toHaveText('Order accepted', { timeout: 8000 });
+});
+
+const jwt = claims => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
+const cloudConfig = r => r.fulfill({ contentType: 'text/javascript', body: 'var RUMI_CLOUD = { url: "https://demo.supabase.co", anonKey: "anon" };' });
+
+test('QR order: cashier accepts → kitchen ticket → paid at car → closed on server', async ({ page }) => {
+  const calls = [];
+  const q = { id: '22222222-2222-4222-8222-222222222222', code: 5, created_at: new Date().toISOString(), first_name: 'Sara', last_name: 'Al Hinai', phone: '91234567',
+    car_plate: '7788 RA', note: 'no onion', total: 2100, lang: 'ar',
+    lines: [{ itemId: 'rumi-classic', name: 'Rumi Classic', catId: 'beef', unit: 1800, qty: 1, mods: [{ groupId: 'sauce', id: 'sauce-sig', name: 'Rumi Signature (mild)', price: 0 }], note: '' },
+            { itemId: 'kinza-cola', name: 'Kinza Cola', catId: 'drinks', unit: 300, qty: 1, mods: [], note: '' }] };
+  let pending = [q], tickets = [];
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url(), name = u.split('/').pop().split('?')[0];
+    calls.push(name);
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: 'a', refresh_token: 'r', expires_in: 3600 } });
+    if (u.includes('/online_orders')) return r.fulfill({ json: pending });
+    if (u.includes('/kitchen_tickets')) return r.fulfill({ json: tickets });
+    const body = r.request().postDataJSON();
+    if (name === 'decide_online_order') { pending = []; return r.fulfill({ json: { id: q.id, status: 'accepted' } }); }
+    if (name === 'kitchen_upsert') { body.p.forEach(t => { tickets = tickets.filter(x => x.id !== t.id).concat({ id: t.id, status: t.status }); }); return r.fulfill({ status: 204, body: '' }); }
+    if (name === 'sync_push') return r.fulfill({ json: [...body.p.orders, ...body.p.shifts].map(x => ({ kind: x.lines ? 'order' : 'shift', id: x.id, result: 'ok' })) });
+    return r.fulfill({ status: 204, body: '' });
+  });
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('10.000');
+  await modalButton(page, 'Open shift');
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#sy-on').click();
+  const m = top(page);
+  await m.locator('input[name=url]').fill('https://demo.supabase.co');
+  await m.locator('input[name=anonKey]').fill('anon');
+  await m.locator('input[name=email]').fill('till@example.com');
+  await m.locator('input[name=password]').fill('x');
+  await modalButton(page, 'Connect');
+  await expect(page.locator('#online-btn b')).toHaveText('1');
+  await page.locator('#online-btn').click();
+  await expect(top(page)).toContainText('7788 RA');
+  await top(page).locator('[data-act=accept]').click();
+  await expect(page.locator('#toast')).toContainText('sent to kitchen');
+  await page.keyboard.press('Escape');
+  await page.locator('.nav [data-v=kitchen]').click();
+  await expect(page.locator('.kcol[data-s=new] .kcard')).toHaveCount(1);
+  await expect(page.locator('.kcard')).toContainText('7788 RA · not paid');
+  // kitchen screen on another device marks it ready → the till picks that up
+  await expect.poll(() => tickets.length).toBe(1);
+  tickets[0].status = 'ready';
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#sy-now').click();
+  await page.locator('.nav [data-v=kitchen]').click();
+  await expect(page.locator('.kcol[data-s=ready] .kcard')).toHaveCount(1);
+  // pay at the car: Held → Recall → Pay, kitchen status is kept, QR order closed on the server
+  await page.locator('.nav [data-v=sell]').click();
+  await page.locator('#btn-held').click();
+  await top(page).locator('.held-row').first().locator('[data-act=recall]').click();
+  await expect(page.locator('#grand-total')).toHaveText('OMR 2.100');
+  await page.locator('#btn-pay').click();
+  await top(page).locator('[data-q=exact]').click();
+  await top(page).locator('#pay-go').click();
+  await modalButton(page, 'New order');
+  await page.locator('.nav [data-v=kitchen]').click();
+  await expect(page.locator('.kcol[data-s=ready] .kcard')).toHaveCount(1);
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#sy-now').click();
+  await expect.poll(() => calls.includes('complete_online_order')).toBe(true);
+});
+
+test('kitchen role sees only the kitchen screen', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const st = await import('/js/store.js'), u = await import('/js/util.js');
+    const all = st.getStaff(); all[0].mustChange = false; all[0].pinHash = await u.hashPin('2580');
+    all.push({ id: 'k1', name: 'Chef', role: 'kitchen', pinHash: await u.hashPin('4321'), mustChange: false });
+    st.saveStaff(all);
+  });
+  await page.reload();
+  await page.locator('.staff-tile', { hasText: 'Chef' }).click();
+  await pin(page, '4321');
+  await expect(page.locator('.nav button')).toHaveCount(1);
+  await expect(page.locator('.kds')).toBeVisible();
+});
+
+test('separate kitchen screen moves cloud tickets forward', async ({ page }) => {
+  const set = [];
+  await page.route('**/menu/js/config.js', cloudConfig);
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url();
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: jwt({ aal: 'aal1' }), refresh_token: 'r', expires_in: 3600 } });
+    if (u.includes('/kitchen_tickets')) return r.fulfill({ json: [{ id: 't1', no: 9, source: 'online', label: 'Sara · 7788 RA', status: set.length ? 'preparing' : 'new',
+      created_at: new Date().toISOString(), lines: [{ qty: 2, name: 'Last Dance', mods: ['Spicy Chipotle'], note: '' }] }] });
+    if (u.endsWith('/rpc/kitchen_set')) { set.push(r.request().postDataJSON()); return r.fulfill({ status: 204, body: '' }); }
+  });
+  await page.goto('/kitchen.html');
+  await page.locator('input[name=email]').fill('kitchen@example.com');
+  await page.locator('input[name=password]').fill('x');
+  await page.locator('button', { hasText: 'Sign in' }).click();
+  await expect(page.locator('.kcol[data-s=new] .kcard')).toContainText('7788 RA');
+  await expect(page.locator('.kcard')).not.toContainText('OMR');
+  await page.locator('.kcard [data-adv]').click();
+  await expect(page.locator('.kcol[data-s=preparing] .kcard')).toHaveCount(1);
+  expect(set[0]).toEqual({ p_id: 't1', p_status: 'preparing' });
+});
+
+test('owner dashboard needs the authenticator code, then shows profit and backup status', async ({ page }) => {
+  let verified = false;
+  await page.route('**/menu/js/config.js', cloudConfig);
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url();
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: jwt({ aal: 'aal1' }), refresh_token: 'r', expires_in: 3600 } });
+    if (u.endsWith('/auth/v1/user')) return r.fulfill({ json: { factors: [{ id: 'f1', factor_type: 'totp', status: 'verified' }] } });
+    if (u.endsWith('/factors/f1/challenge')) return r.fulfill({ json: { id: 'c1' } });
+    if (u.endsWith('/factors/f1/verify')) {
+      if (r.request().postDataJSON().code !== '123456') return r.fulfill({ status: 422, json: { msg: 'Invalid TOTP code entered' } });
+      verified = true; return r.fulfill({ json: { access_token: jwt({ aal: 'aal2' }), refresh_token: 'r2', expires_in: 3600 } });
+    }
+    if (u.endsWith('/rpc/dash_summary')) {
+      if (!verified) return r.fulfill({ status: 403, json: { message: 'mfa required' } });
+      return r.fulfill({ json: { sales: 50000, orders: 20, discounts: 0, refunds: 0, voids: 0, cash_in: 30000, card_in: 20000, expenses: 12500,
+        expenses_by_head: [{ head: 'Meat & Chicken', amount: 12500 }], by_day: [{ day: '2026-12-05', sales: 50000, expenses: 12500 }], online_pending: 1,
+        shift_diffs: [], last_backup: { at: new Date(Date.now() - 2 * 36e5).toISOString(), ok: true, detail: 'ok' } } });
+    }
+  });
+  await page.goto('/owner.html');
+  await page.locator('input[name=email]').fill('owner@example.com');
+  await page.locator('input[name=password]').fill('x');
+  await page.locator('button', { hasText: 'Sign in' }).click();
+  await page.locator('input[name=code]').fill('000000');
+  await page.locator('button', { hasText: 'Verify' }).click();
+  await expect(page.locator('.form-error')).toContainText('Invalid');
+  await page.locator('input[name=code]').fill('123456');
+  await page.locator('button', { hasText: 'Verify' }).click();
+  await expect(page.locator('#o-profit')).toHaveText('OMR 37.500');
+  await expect(page.locator('#o-flow')).toHaveText('OMR 37.500');
+  await expect(page.locator('#o-backup')).toContainText('OK · 2 h ago');
+  await page.screenshot({ path: path.join(shots, '9-owner-dashboard.png'), fullPage: true });
 });

@@ -1,13 +1,13 @@
 // Cloud sync: every finished order / purchase / shift goes into an IndexedDB outbox and is pushed to Supabase
 // (rpc sync_push). The server de-duplicates by id, so retries are safe (idempotent). Config (menu, staff,
 // heads, suppliers, settings) is pushed first when it changed, so purchases never reference unknown heads.
-import { outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
+import { allOrders, putOrder, outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
 
 const URL_RE = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BATCH = 200;
 let running = null, timer = null;
-export const syncState = { last: 0, error: '', pending: 0 };
+export const syncState = { last: 0, error: '', pending: 0, online: [] };
 const listeners = new Set();
 export const onSync = fn => listeners.add(fn);
 const emit = () => listeners.forEach(fn => fn(syncState));
@@ -53,6 +53,50 @@ async function rpc(name, args, retried) {
   return j;
 }
 export { rpc as cloudRpc };
+async function rest(path) {
+  const c = getCloud();
+  const r = await fetch(`${c.url}/rest/v1/${path}`, { headers: { apikey: c.anonKey, Authorization: `Bearer ${await token()}` } });
+  if (!r.ok) { const e = new Error(`Server error ${r.status}`); e.server = true; throw e; }
+  return r.json();
+}
+
+// ---------- kitchen tickets (for a separate kitchen screen) ----------
+const ORDER = ['new', 'preparing', 'ready', 'served'];
+const ticketLabel = o => o.customer?.carPlate ? `${o.customer.name || ''} · ${o.customer.carPlate}` : o.type === 'dine' ? `Dine-in T${o.table}` : o.type === 'delivery' ? 'Delivery' : 'Takeaway';
+const ticket = o => ({ id: o.id, no: o.no, source: o.source === 'online' ? 'online' : 'pos', label: ticketLabel(o), status: o.kitchenStatus,
+  lines: o.lines.map(l => ({ qty: l.qty, name: l.name, mods: l.mods.map(m => m.name), note: l.note || '' })) });
+async function syncTickets() {
+  const recent = (await allOrders()).filter(o => o.kitchenStatus && ['paid', 'held'].includes(o.status) && Date.now() - o.createdAt < 864e5);
+  if (!recent.length) return;
+  const sent = getCloud().ktSent || {};
+  const todo = recent.filter(o => sent[o.id] !== o.kitchenStatus + o.lines.length);
+  for (let i = 0; i < todo.length; i += 100) await rpc('kitchen_upsert', { p: todo.slice(i, i + 100).map(ticket) });
+  // pull status moves made on the kitchen screen
+  const remote = await rest('kitchen_tickets?select=id,status');
+  for (const r of remote) {
+    const o = recent.find(x => x.id === r.id);
+    if (o && ORDER.indexOf(r.status) > ORDER.indexOf(o.kitchenStatus)) {
+      o.kitchenStatus = r.status; o.kitchenAt = { ...(o.kitchenAt || {}), [r.status]: Date.now() }; await putOrder(o);
+    }
+  }
+  const fresh = {}; (await allOrders()).filter(o => o.kitchenStatus && Date.now() - o.createdAt < 864e5).forEach(o => { fresh[o.id] = o.kitchenStatus + o.lines.length; });
+  saveCloud({ ...getCloud(), ktSent: fresh });
+}
+
+// ---------- QR (online) orders ----------
+async function syncOnline() {
+  syncState.online = await rest('online_orders?status=eq.pending&order=created_at.asc&select=id,code,created_at,first_name,last_name,phone,car_plate,note,lines,total,lang');
+  // close accepted QR orders once the till has taken payment
+  for (const o of (await allOrders()).filter(x => x.onlineOrderId && x.status === 'paid' && !x.onlineClosed)) {
+    await rpc('complete_online_order', { p_id: o.onlineOrderId, p_pos_order: o.id });
+    o.onlineClosed = true; await putOrder(o);
+  }
+}
+export async function decideOnline(id, accept, staff, reason) {
+  const r = await rpc('decide_online_order', { p_id: id, p_accept: accept, p_staff: staff, p_reason: reason || null });
+  syncState.online = syncState.online.filter(x => x.id !== id); emit();
+  return r;
+}
 
 async function pushConfig(staffName) {
   const all = getCloud().configDirtyAll;
@@ -85,8 +129,10 @@ async function pushBatch(entries) {
   }
 }
 
+let followUp = null;
 export function syncNow(staffName) {
-  if (running) return running;
+  // a run is in flight: queue exactly one more so changes made meanwhile are not missed
+  if (running) return followUp || (followUp = running.then(() => { followUp = null; return syncNow(staffName); }));
   running = (async () => {
     if (!isConfigured() || !navigator.onLine) return syncState;
     try {
@@ -104,6 +150,8 @@ export function syncNow(staffName) {
           }
         }
       }
+      await syncOnline();
+      await syncTickets();
       Object.assign(syncState, { last: Date.now(), error: '' });
       saveCloud({ ...getCloud(), lastSync: syncState.last });
     } catch (err) {
@@ -122,6 +170,6 @@ export function startSync() {
   const kick = () => { clearTimeout(timer); timer = setTimeout(() => syncNow(), 3000); };
   onChange(k => { if (['orders', 'purchases', 'shifts', 'config'].includes(k)) kick(); });
   addEventListener('online', kick);
-  setInterval(() => syncNow(), 60000);
+  setInterval(() => syncNow(), 20000);
   kick();
 }

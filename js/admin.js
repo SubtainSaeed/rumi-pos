@@ -162,7 +162,7 @@ export function renderSettings(root) {
       <button class="btn primary">Save VAT</button></form>
     <div class="card"><h2>Staff &amp; PINs</h2>
       <table class="table"><thead><tr><th>Name</th><th>Role</th><th></th></tr></thead><tbody id="staff-rows">
-        ${staff.map(st => `<tr data-id="${st.id}"><td><b>${esc(st.name)}</b>${st.id === S.user.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${st.role === 'admin' ? 'Admin' : 'Cashier'}</td>
+        ${staff.map(st => `<tr data-id="${st.id}"><td><b>${esc(st.name)}</b>${st.id === S.user.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${st.role === 'admin' ? 'Admin' : st.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td>
           <td class="right"><button class="btn small ghost" data-act="edit">Edit</button> <button class="btn small ghost" data-act="pin">Reset PIN</button> <button class="btn small ghost danger" data-act="del">Delete</button></td></tr>`).join('')}
       </tbody></table>
       <button class="btn primary" id="staff-add">+ Add staff</button></div>
@@ -268,7 +268,7 @@ export async function newPinDialog(title) {
 async function staffForm(st, done) {
   const v = await formDialog(st ? 'Edit staff' : 'Add staff', [
     { name: 'name', label: 'Name', value: st?.name, required: true },
-    { name: 'role', label: 'Role', type: 'select', value: st?.role || 'cashier', options: [{ value: 'cashier', label: 'Cashier' }, { value: 'admin', label: 'Admin' }] },
+    { name: 'role', label: 'Role', type: 'select', value: st?.role || 'cashier', options: [{ value: 'cashier', label: 'Cashier' }, { value: 'kitchen', label: 'Kitchen (kitchen screen only)' }, { value: 'admin', label: 'Admin' }] },
   ]);
   if (!v) return;
   const all = getStaff();

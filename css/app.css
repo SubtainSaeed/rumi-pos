@@ -334,3 +334,19 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
   .table { font-size: .88rem; }
   .page { padding: 1rem .7rem; }
 }
+
+/* QR (online) orders inbox */
+.online-btn { padding: .3rem .7rem; border-radius: 99px; border: 1px solid var(--gold, #B48A3C); background: transparent; color: #F3C77A; font-weight: 700; cursor: pointer; }
+.online-btn.ring { background: #F3C77A; color: #2A0B3A; animation: ring 1.2s ease-in-out infinite; }
+@keyframes ring { 0%, 100% { box-shadow: 0 0 0 0 rgba(243,199,122,.8); } 60% { box-shadow: 0 0 0 10px rgba(243,199,122,0); } }
+@media (prefers-reduced-motion: reduce) { .online-btn.ring { animation: none; } }
+.online-row { border: 1px solid #e8e0d4; border-radius: 12px; padding: .7rem .9rem; margin-bottom: .7rem; }
+.online-row ul { margin: .4rem 0; padding-inline-start: 1.1rem; }
+.or-foot { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+
+/* remote pages (owner dashboard, kitchen screen) */
+.top-title { color: var(--gold-l, #F3C77A); font-family: 'Cormorant Garamond', serif; font-size: 1.4rem; font-weight: 600; margin-inline-start: .8rem; }
+.remote-login .card { width: min(420px, 100%); text-align: start; }
+.mfa-qr { width: 200px; height: 200px; display: block; margin: .5rem auto; background: #fff; padding: 6px; border-radius: 8px; }
+.bar-row.exp .bt span { background: #c0563f; }
+.bar-row.exp { margin-top: -.25rem; opacity: .85; }

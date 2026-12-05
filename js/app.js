@@ -9,6 +9,7 @@ import { renderShift, loadShift, openShiftDialog } from './shift.js';
 import { renderReports } from './reports.js';
 import { renderPurchases } from './purchases.js';
 import { startSync } from './sync.js';
+import { drawOnlineBadge, showOnlineOrders } from './online.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
 
 const VIEWS = {
@@ -71,6 +72,7 @@ async function enter() {
       <img src="assets/logo-white.png" alt="RUMI Café" class="top-logo">
       <nav class="nav" aria-label="Main"></nav>
       <div class="top-right">
+        <button class="online-btn" id="online-btn" hidden aria-label="QR orders waiting">🛎 <b>0</b></button>
         <span class="shift-pill" id="shift-pill"></span>
         <span class="clock" id="clock"></span>
         <button class="user-chip" id="user-chip" aria-label="Account menu"><span class="avatar sm">${esc(S.user.name[0]).toUpperCase()}</span><span class="uname">${esc(S.user.name)}</span></button>
@@ -80,7 +82,8 @@ async function enter() {
     <div id="offline" hidden>Offline — everything still works and is saved on this tablet.</div>`;
   drawNav(); drawShiftPill(); tickClock();
   $('#user-chip').onclick = userMenu;
-  go(S.view in VIEWS && (!VIEWS[S.view].admin || isAdmin()) ? S.view : 'sell');
+  $('#online-btn').onclick = showOnlineOrders; drawOnlineBadge();
+  go(S.view in VIEWS && canSee(S.view) ? S.view : S.user.role === 'kitchen' ? 'kitchen' : 'sell');
   protectStorage();
   backupReminder();
 }
@@ -95,12 +98,15 @@ async function backupReminder() {
 
 function drawNav() {
   const nav = $('.nav');
-  nav.innerHTML = Object.entries(VIEWS).filter(([, v]) => !v.admin || isAdmin())
+  nav.innerHTML = Object.entries(VIEWS).filter(([k]) => canSee(k))
     .map(([k, v]) => `<button data-v="${k}" class="${S.view === k ? 'on' : ''}" ${S.view === k ? 'aria-current="page"' : ''}><span aria-hidden="true">${v.icon}</span><span class="nl">${v.label}</span></button>`).join('');
   nav.onclick = e => { const v = e.target.closest('[data-v]')?.dataset.v; if (v) go(v); };
 }
 
+// kitchen staff only see the kitchen screen; admin screens need the admin role
+const canSee = k => S.user?.role === 'kitchen' ? k === 'kitchen' : (!VIEWS[k].admin || isAdmin());
 function go(view) {
+  if (!canSee(view)) view = S.user?.role === 'kitchen' ? 'kitchen' : 'sell';
   S.view = view; drawNav();
   const root = $('#view'); root.className = 'view v-' + view;
   VIEWS[view].render(root);

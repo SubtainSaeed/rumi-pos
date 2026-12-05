@@ -7,7 +7,7 @@ import { receiptHtml, kitchenHtml, printHtml } from './print.js';
 import { recallOrder } from './sell.js';
 
 const STATUS = { paid: 'Paid', held: 'Held', void: 'Void', refunded: 'Refunded' };
-const typeText = o => o.type === 'dine' ? `Dine-in T${esc(o.table)}` : o.type === 'delivery' ? 'Delivery' : 'Takeaway';
+const typeText = o => o.customer?.carPlate ? `🚗 ${esc(o.customer.carPlate)}${o.status === 'held' ? ' · not paid' : ''}` : o.type === 'dine' ? `Dine-in T${esc(o.table)}` : o.type === 'delivery' ? 'Delivery' : 'Takeaway';
 let filter = { day: dayKey(), status: 'all', q: '' };
 
 export async function renderOrders(root) {
@@ -97,12 +97,12 @@ export async function renderKitchen(root) {
 
 async function drawKitchen() {
   const kds = $('.kds'); if (!kds) return;
-  const list = (await allOrders()).filter(o => o.status === 'paid' && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= dayKey(Date.now() - 864e5))
-    .sort((a, b) => a.paidAt - b.paidAt);
+  const list = (await allOrders()).filter(o => ['paid', 'held'].includes(o.status) && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= dayKey(Date.now() - 864e5))
+    .sort((a, b) => (a.paidAt || a.createdAt) - (b.paidAt || b.createdAt));
   for (const s of FLOW.slice(0, 3)) {
     const mine = list.filter(o => (o.kitchenStatus || 'new') === s);
     $(`[data-c="${s}"]`).textContent = mine.length;
-    $(`.kcol[data-s="${s}"] .kcards`).innerHTML = mine.map(o => `<article class="kcard k-${s}" data-id="${o.id}" data-t="${o.paidAt}">
+    $(`.kcol[data-s="${s}"] .kcards`).innerHTML = mine.map(o => `<article class="kcard k-${s}" data-id="${o.id}" data-t="${o.paidAt || o.createdAt}">
       <header><b class="kno">#${o.no}</b><span class="ktype">${typeText(o)}</span><span class="ktimer">0:00</span></header>
       ${o.customer?.name ? `<div class="kcust">${esc(o.customer.name)}</div>` : ''}
       <ul>${o.lines.map(l => `<li><b>${l.qty}×</b> ${esc(l.name)}${l.mods.map(m => `<div class="kmod">+ ${esc(m.name)}</div>`).join('')}${l.note ? `<div class="knote">⚠ ${esc(l.note)}</div>` : ''}</li>`).join('')}</ul>

@@ -109,6 +109,27 @@ select t.ok((select count(*) from public.purchases) = 0, 'kitchen cannot see pur
 reset role;
 select t.ok((select kitchen_status from public.orders where id = 'aaaaaaaa-0000-0000-0000-000000000001') = 'preparing', 'kitchen status updated');
 
+-- ===================================================== kitchen tickets (separate kitchen device)
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select public.kitchen_upsert('[{"id":"eeeeeeee-0000-4000-8000-000000000001","no":7,"source":"online","label":"Ahmed · 123 AB","lines":[{"qty":1,"name":"Last Dance","mods":["Spicy Chipotle"]}],"status":"new"}]');
+reset role;
+select t.claims('33333333-3333-3333-3333-333333333333');
+set role authenticated;
+select t.ok((select count(*) from public.kitchen_tickets) = 1, 'kitchen sees its tickets');
+select public.kitchen_set('eeeeeeee-0000-4000-8000-000000000001', 'ready');
+select t.expect_err($q$select public.kitchen_upsert('[]')$q$, 'forbidden', 'kitchen cannot create tickets');
+select t.expect_err($q$select public.kitchen_set('eeeeeeee-0000-4000-8000-000000000001', 'cooked')$q$, 'bad status', 'kitchen status values checked');
+reset role;
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select public.kitchen_upsert('[{"id":"eeeeeeee-0000-4000-8000-000000000001","no":7,"source":"online","label":"Ahmed · 123 AB","lines":[],"status":"new"}]');
+select t.ok((select status from public.kitchen_tickets) = 'ready', 'till re-push never moves a ticket backwards');
+reset role;
+set role anon;
+select t.expect_err('select count(*) from public.kitchen_tickets', 'permission denied', 'anon cannot read kitchen tickets');
+reset role;
+
 -- ===================================================== owner: MFA enforced
 select t.claims('11111111-1111-1111-1111-111111111111', 'aal1');
 set role authenticated;

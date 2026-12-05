@@ -348,7 +348,7 @@ async function startPayment() {
     else if (mode === 'card') payments = [{ method: 'card', amount: t.total }];
     else { const cash = val(); payments = [{ method: 'cash', amount: cash }, { method: 'card', amount: t.total - cash }]; tendered = cash; }
     const o = await persistDraft('paid');
-    Object.assign(o, { payments, tendered: mode === 'card' ? 0 : tendered, change, paidAt: Date.now(), kitchenStatus: 'new', shiftId: S.shift.id });
+    Object.assign(o, { payments, tendered: mode === 'card' ? 0 : tendered, change, paidAt: Date.now(), kitchenStatus: o.kitchenStatus || 'new', shiftId: S.shift.id });
     await putOrder(o);
     m.close();
     cart = blankOrder(); saveDraft(); drawTicket();

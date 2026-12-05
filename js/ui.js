@@ -50,7 +50,7 @@ export function openModal({ title = '', body = '', actions = [], wide = false, c
     foot.appendChild(b);
   }
   document.body.appendChild(back);
-  setTimeout(() => $('input,select,textarea', bodyEl)?.focus(), 30);
+  setTimeout(() => { if (!bodyEl.contains(document.activeElement)) $('input,select,textarea', bodyEl)?.focus(); }, 30);
   return { el: back, body: bodyEl, close };
 }
 
