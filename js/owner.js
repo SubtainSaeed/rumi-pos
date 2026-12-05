@@ -1,6 +1,7 @@
 // Remote owner dashboard: sales, expenses, cash flow, profit, shift differences, backup status.
 // Owner sign-in needs password + authenticator code (TOTP MFA); the database refuses owner data without it (aal2).
 import { session, loginForm, fmt, esc, configured } from './remote.js';
+import { renderImport } from './import.js';
 
 const app = document.getElementById('app');
 const s = session(sessionStorage); // owner session ends when the browser tab closes
@@ -52,7 +53,7 @@ async function draw() {
   const backupOk = lb && lb.ok && ageH < 7;
   const max = Math.max(1, ...(d.by_day || []).map(x => Math.max(x.sales, x.expenses)));
   app.innerHTML = `<header class="topbar"><img src="assets/logo-white.png" alt="RUMI Café" class="top-logo"><span class="top-title">Owner dashboard</span>
-      <div class="top-right"><button class="btn small ghost" id="out">Sign out</button></div></header>
+      <div class="top-right"><button class="btn small ghost" id="imp">Import history</button><button class="btn small ghost" id="out">Sign out</button></div></header>
     <main class="view"><div class="page">
       <div class="page-head"><h1>${from === to ? from : `${from} → ${to}`}</h1>
         <div class="seg small">${[['today', 'Today'], ['week', '7 days'], ['month', 'This month'], ['year', 'This year']].map(([v, l]) => `<button data-r="${v}" class="${range === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -81,6 +82,8 @@ async function draw() {
     </div></main>`;
   app.querySelector('.seg').onclick = e => { const r = e.target.closest('[data-r]')?.dataset.r; if (r) { range = r; draw().catch(err => alert(err.message)); } };
   app.querySelector('#out').onclick = () => { s.signOut(); start(); };
+  app.querySelector('#imp').onclick = () => { app.querySelector('.page').innerHTML = '<button class="btn small ghost" id="back">← Dashboard</button><div id="imp-root"></div>';
+    app.querySelector('#back').onclick = () => draw(); renderImport(app.querySelector('#imp-root'), s); };
 }
 
 if (!configured) app.innerHTML = '<div class="page"><p>Cloud is not connected yet. Fill in menu/js/config.js after creating the Supabase project.</p></div>';

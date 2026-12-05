@@ -588,3 +588,57 @@ test('restore drill: laptop backup restores into the POS with matching figures',
   expect(typeof got.sample.createdAt).toBe('number');
   expect(got.sample).toMatchObject({ total: 5500, tendered: 10000, change: 4500, payments: [{ method: 'cash', amount: 5500 }], kitchenStatus: 'preparing' });
 });
+
+test('historical import: CSV + XLSX parsed, validated, de-duplicated and reconciled', async ({ page }) => {
+  const sent = [], seen = new Set();
+  await page.route('**/menu/js/config.js', cloudConfig);
+  await page.route('https://demo.supabase.co/**', async r => {
+    const u = r.request().url();
+    if (u.includes('/auth/v1/token')) return r.fulfill({ json: { access_token: jwt({ aal: 'aal2' }), refresh_token: 'r', expires_in: 3600 } });
+    if (u.endsWith('/rpc/dash_summary')) return r.fulfill({ json: { sales: 0, orders: 0, discounts: 0, refunds: 0, voids: 0, cash_in: 0, card_in: 0, expenses: 0, by_day: [], online_pending: 0 } });
+    if (u.endsWith('/rpc/import_orders')) {
+      const b = r.request().postDataJSON(); sent.push(b);
+      let imported = 0, duplicates = 0, total = 0;
+      for (const x of b.p_rows) { if (seen.has(x.ref)) duplicates++; else { seen.add(x.ref); imported++; total += x.total; } }
+      return r.fulfill({ json: { imported, duplicates, rejected: 0, total } });
+    }
+  });
+  await page.goto('/owner.html');
+  await page.locator('input[name=email]').fill('owner@example.com');
+  await page.locator('input[name=password]').fill('x');
+  await page.locator('button', { hasText: 'Sign in' }).click();
+  await page.locator('#imp').click();
+
+  // CSV (semicolon, day-first dates, "OMR" prefix, one row without receipt no., one impossible date)
+  await page.locator('#im-file').setInputFiles(path.join(__dirname, 'fixtures', 'oldpos.csv'));
+  await page.locator('#im-expect').fill('10.800');
+  await page.locator('#im-check').click();
+  await expect(page.locator('#im-valid')).toHaveText('4');
+  await expect(page.locator('#im-rejected')).toHaveText('1');
+  await expect(page.locator('#im-total')).toHaveText('OMR 10.800');
+  await expect(page.locator('#im-diff')).toHaveText('OMR 0.000');
+  await page.locator('#im-go').click();
+  await expect(page.locator('#im-done')).toContainText('Imported 4 sales');
+  expect(sent[0].p_rows.find(x => x.ref === 'A-2')).toMatchObject({ day: '2025-11-01', total: 5500, payMethod: 'card' });
+  expect(sent[0].p_rows.find(x => x.day === '2025-11-03').ref).toMatch(/^row-[0-9a-f]{16}$/);
+
+  // same CSV again → everything is a duplicate, nothing double-counted
+  await page.locator('#im-file').setInputFiles(path.join(__dirname, 'fixtures', 'oldpos.csv'));
+  await page.locator('#im-check').click();
+  await page.locator('#im-go').click();
+  await expect(page.locator('#im-done')).toContainText('Imported 0 sales');
+  await expect(page.locator('#im-done')).toContainText('Already in the system: 4');
+
+  // XLSX (deflate, shared strings, Excel serial dates, repeated receipt, bad date)
+  await page.locator('#im-file').setInputFiles(path.join(__dirname, 'fixtures', 'oldpos.xlsx'));
+  await page.locator('#im-expect').fill('');
+  await page.locator('#im-check').click();
+  await expect(page.locator('#im-valid')).toHaveText('3');
+  await expect(page.locator('#im-dup')).toHaveText('1');
+  await expect(page.locator('#im-rejected')).toHaveText('1');
+  await expect(page.locator('#im-total')).toHaveText('OMR 18.050');
+  await page.locator('#im-go').click();
+  await expect(page.locator('#im-done')).toContainText('Imported 3 sales');
+  expect(sent.at(-1).p_rows.find(x => x.ref === 'R-1001')).toMatchObject({ day: '2025-12-09', total: 3500, payMethod: 'cash' });
+  expect(sent.at(-1).p_rows.find(x => x.ref === 'R-1003')).toMatchObject({ total: 1800, payMethod: 'card' });
+});

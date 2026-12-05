@@ -142,6 +142,8 @@ select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000001','oldpos
   'import: valid rows in, bad row rejected');
 select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000001','oldpos','sales.csv','[{"ref":"A1","day":"2025-12-01","total":4200}]','Owner') ->> 'duplicates')::int = 1,
   'import: re-import deduplicated');
+select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000002','oldpos','x.csv','[{"day":"2025-12-02","total":900}]','Owner') ->> 'rejected')::int = 1,
+  'import: row without receipt reference refused (cannot be de-duplicated)');
 select t.ok((select count(*) from public.audit_log) > 5, 'owner (MFA) reads audit log');
 reset role;
 
