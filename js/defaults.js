@@ -68,3 +68,14 @@ export function defaultMenu() {
 
 // PIN 1234 is hashed on first run; mustChange forces a new PIN at first login.
 export const DEFAULT_ADMIN = { id: 'admin', name: 'Admin', role: 'admin', pin: '1234', mustChange: true };
+
+// Purchase heads — same ids as supabase/migrations/0003_seed.sql. Defaults can be renamed or hidden, not deleted.
+export const DEFAULT_HEADS = [
+  ['meat', 'Meat & Chicken', 'لحوم ودواجن'], ['vegetables', 'Vegetables & Fruit', 'خضروات وفواكه'], ['bread', 'Bread & Bakery', 'خبز ومخبوزات'],
+  ['dairy', 'Dairy & Cheese', 'ألبان وأجبان'], ['sauces', 'Sauces & Dry Goods', 'صلصات ومواد جافة'], ['drinks', 'Drinks', 'مشروبات'],
+  ['packaging', 'Packaging', 'تغليف'], ['gas', 'Gas & Fuel', 'غاز ووقود'], ['utilities', 'Electricity & Water', 'كهرباء وماء'],
+  ['rent', 'Rent', 'إيجار'], ['salaries', 'Salaries', 'رواتب'], ['maintenance', 'Maintenance', 'صيانة'], ['marketing', 'Marketing', 'تسويق'],
+  ['other', 'Other', 'أخرى'],
+].map(([id, name, nameAr], i) => ({ id, name, nameAr, isDefault: true, active: true, sort: id === 'other' ? 99 : i + 1 }));
+
+export const PAY_METHODS = { cash_drawer: 'Cash from till drawer', cash_other: 'Cash (not from till)', bank: 'Bank transfer', card: 'Card' };

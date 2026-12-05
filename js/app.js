@@ -7,6 +7,7 @@ import { renderSell } from './sell.js';
 import { renderOrders, renderKitchen } from './orders.js';
 import { renderShift, loadShift, openShiftDialog } from './shift.js';
 import { renderReports } from './reports.js';
+import { renderPurchases } from './purchases.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
 
 const VIEWS = {
@@ -14,6 +15,7 @@ const VIEWS = {
   orders: { label: 'Orders', icon: '📋', render: renderOrders },
   kitchen: { label: 'Kitchen', icon: '👨‍🍳', render: renderKitchen },
   shift: { label: 'Shift', icon: '💰', render: renderShift },
+  purchases: { label: 'Purchases', icon: '🛒', render: renderPurchases },
   reports: { label: 'Reports', icon: '📊', render: renderReports },
   menu: { label: 'Menu', icon: '🍔', render: renderMenu, admin: true },
   settings: { label: 'Settings', icon: '⚙️', render: renderSettings, admin: true },

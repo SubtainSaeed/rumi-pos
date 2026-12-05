@@ -252,3 +252,52 @@ test('PIN lockout after 5 wrong tries, and PBKDF2 hashes', async ({ page }) => {
   const h = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.staff'))[0].pinHash);
   expect(h).toMatch(/^pbkdf2\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
 });
+
+test('purchases: drawer pay-out, custom heads, profit and void', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  await page.locator('.nav [data-v=purchases]').click();
+  await page.locator('#p-add').click();
+  const m = top(page);
+  await m.locator('select[name=headId]').selectOption('vegetables');
+  await m.locator('input[name=description]').fill('Tomatoes 10 kg');
+  await m.locator('input[name=amount]').fill('3.200');
+  await modalButton(page, 'Save purchase');
+  await expect(page.locator('#p-total')).toHaveText('OMR 3.200');
+
+  await page.locator('.nav [data-v=shift]').click();
+  await expect(page.locator('#shift-paidout')).toHaveText('OMR 3.200');
+  await expect(page.locator('#shift-expected')).toHaveText('OMR 16.800');
+
+  await page.locator('.nav [data-v=purchases]').click();
+  await page.locator('[data-tab=heads]').click();
+  await page.locator('#h-add').click();
+  await top(page).locator('input[name=name]').fill('Coffee beans');
+  await top(page).locator('input[name=nameAr]').fill('بن');
+  await modalButton(page, 'Save');
+  await expect(page.locator('tbody')).toContainText('Coffee beans');
+  await page.locator('tr', { hasText: 'Vegetables & Fruit' }).locator('[data-act=edit]').click();
+  await top(page).locator('input[name=name]').fill('Veg');
+  await modalButton(page, 'Save');
+  await expect(page.locator('tbody')).toContainText('Veg');
+  await page.locator('tr', { hasText: 'Veg' }).first().locator('[data-act=del]').count().then(n => expect(n).toBe(0)); // defaults can't be deleted
+
+  await page.locator('.nav [data-v=reports]').click();
+  await expect(page.locator('#r-expenses')).toHaveText('OMR 3.200');
+  await expect(page.locator('#r-profit')).toHaveText('-OMR 3.200');
+  await expect(page.locator('#r-heads')).toContainText('Veg');
+
+  await page.locator('.nav [data-v=purchases]').click();
+  await page.locator('[data-tab=list]').click();
+  await page.locator('tr[data-id]').first().click();
+  await modalButton(page, 'Void'); // admin is signed in, so no extra PIN
+  await top(page).locator('textarea[name=reason]').fill('Wrong amount');
+  await modalButton(page, 'Void OMR 3.200');
+  await expect(page.locator('#p-total')).toHaveText('OMR 0.000');
+  await expect(page.locator('tr[data-id]').first()).toContainText('Void');
+  await page.locator('.nav [data-v=shift]').click();
+  await expect(page.locator('#shift-expected')).toHaveText('OMR 20.000');
+});

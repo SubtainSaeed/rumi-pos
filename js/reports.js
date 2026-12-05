@@ -1,7 +1,7 @@
 // Reports: totals for a day or range, charts, Z report print and CSV export.
 import { S } from './ctx.js';
 import { fmt, esc, dayKey, toOMRText, fmtDateTime, downloadFile } from './util.js';
-import { ordersBetween } from './store.js';
+import { ordersBetween, purchasesBetween, getHeads } from './store.js';
 import { summarize, cashPart, cardPart, lineTotal } from './calc.js';
 import { $ } from './ui.js';
 import { zReportHtml, printHtml } from './print.js';
@@ -41,6 +41,10 @@ const rangeText = () => range.from === range.to ? range.from : `${range.from} to
 async function draw() {
   const orders = await ordersBetween(range.from, range.to);
   const s = summarize(orders);
+  const buys = (await purchasesBetween(range.from, range.to)).filter(p => p.status === 'active');
+  const expenses = buys.reduce((t, p) => t + p.amount, 0), profit = s.total - expenses;
+  const byHead = {}; buys.forEach(p => { byHead[p.headId] = (byHead[p.headId] || 0) + p.amount; });
+  const heads = getHeads(), hn = id => heads.find(x => x.id === id)?.name || id;
   const maxCat = Math.max(1, ...s.categories.map(c => c.sales));
   const firstH = s.hours.findIndex(v => v > 0), lastH = 23 - [...s.hours].reverse().findIndex(v => v > 0);
   const hours = firstH < 0 ? [] : s.hours.map((v, hr) => ({ hr, v })).slice(Math.max(0, firstH - 1), Math.min(24, lastH + 2));
@@ -56,6 +60,8 @@ async function draw() {
       <div class="kpi"><span>Discounts</span><b>${fmt(s.discounts)}</b></div>
       <div class="kpi"><span>Refunds (${s.refundCount})</span><b id="r-refunds">${fmt(s.refunds)}</b></div>
       <div class="kpi"><span>Voids (${s.voidCount})</span><b>${fmt(s.voids)}</b></div>
+      <div class="kpi"><span>Purchases / expenses</span><b id="r-expenses">${fmt(expenses)}</b></div>
+      <div class="kpi ${profit < 0 ? 'bad' : 'good'}"><span>Profit (sales − expenses)</span><b id="r-profit">${fmt(profit)}</b></div>
       ${s.tax ? `<div class="kpi"><span>VAT</span><b>${fmt(s.tax)}</b></div>` : ''}
     </div>
     <div class="report-grid">
@@ -68,6 +74,9 @@ async function draw() {
       <div class="card"><h2>Top items</h2>
         ${s.topItems.length ? `<table class="table" id="r-top"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Sales</th></tr></thead><tbody>
           ${s.topItems.slice(0, 10).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${i.qty}</td><td class="num">${fmt(i.sales)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">—</p>'}
+      </div>
+      <div class="card span2"><h2>Expenses by head</h2>
+        ${buys.length ? `<table class="table" id="r-heads"><tbody>${Object.entries(byHead).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(hn(k))}</td><td class="num">${fmt(v)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No purchases recorded.</p>'}
       </div>
       <div class="card span2"><h2>Sales by hour</h2>
         ${hours.length ? `<div class="hours">${hours.map(x => `<div class="hcol" title="${x.hr}:00 · ${fmt(x.v)}"><span class="hv">${x.v ? toOMRText(x.v) : ''}</span><span class="hb" style="height:${x.v * 100 / maxH}%"></span><span class="hl">${String(x.hr).padStart(2, '0')}</span></div>`).join('')}</div>` : '<p class="empty">—</p>'}
