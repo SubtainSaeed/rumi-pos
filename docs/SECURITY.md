@@ -28,3 +28,20 @@ Not legal advice. Controls implemented:
 - **Data subject requests**: the owner can find and erase a customer's details by phone number.
 - **Security & breach**: access control, encryption in transit (HTTPS) and in backups, audit log. A breach must be reported to the Ministry (MTCIT) and affected people promptly.
 - **Cross-border transfer**: the Supabase free tier is hosted outside Oman (nearest region: Mumbai). Check with the Ministry/regulations whether this transfer of customer contact data needs a notice or approval. If it isn't allowed, turn off phone capture for online orders.
+
+## Implemented & verified (2026-12-05)
+| Control | Where | Verified by |
+|---|---|---|
+| Deny-by-default RLS, no client table writes, anon limited to 2 functions + public menu views | migrations 0001–0004 | `supabase/run-tests.sh` (60+ checks) |
+| Owner data needs MFA (aal2) — enforced in the database, not only the UI | `require_role`, `is_owner_mfa`; `owner.html` TOTP enrol/verify | DB test "owner without MFA refused"; Playwright owner test |
+| Server-side money validation (lines, discount, VAT, payments, change) + immutable paid orders | `order_check`, `sync_push` | DB tests (underpayment, total tamper, edit after paid) |
+| QR orders priced by the server, rate-limited, consent required | `place_online_order` | DB tests + Playwright QR test |
+| Kitchen sees no prices/payments; cannot write sales | `kitchen_tickets`, `kitchen_set` | DB + Playwright kitchen tests |
+| PIN rate limiting (5 tries → lockout), PBKDF2-SHA256 100k | `ctx.js` | Playwright PIN test |
+| Encrypted backups (AES-256-CBC + HMAC-SHA256, PBKDF2 200k), tamper/wrong-pass refused, 365-day retention, restore into POS | `ops/backup` | `ops/backup/drill.sh` + Playwright restore drill |
+| Secrets: none in repo; browser holds only the public anon key; laptop secrets DPAPI-encrypted per Windows user | `setup-secrets.ps1` | review |
+
+**Residual risks / follow-ups**
+- The till's device account is a long-lived refresh token in the tablet's browser storage. If a tablet is lost: Supabase → Authentication → sign the till user out / change its password.
+- Till-recorded unit prices are checked for arithmetic, not against the menu (staff may legitimately sell at the tablet's price). Discounts and voids are audited with staff name.
+- `orders.staff_name` comes from the till PIN login, not from Supabase identity (one shared till account per device).

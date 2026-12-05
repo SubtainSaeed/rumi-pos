@@ -562,3 +562,29 @@ test('owner dashboard needs the authenticator code, then shows profit and backup
   await expect(page.locator('#o-backup')).toContainText('OK · 2 h ago');
   await page.screenshot({ path: path.join(shots, '9-owner-dashboard.png'), fullPage: true });
 });
+
+test('restore drill: laptop backup restores into the POS with matching figures', async ({ page }) => {
+  test.skip(!process.env.RESTORE_DRILL, 'run ops/backup/drill.sh first, then RESTORE_DRILL=1');
+  const fs = require('fs'), dir = path.join(__dirname, '..', 'ops', 'backup', '.drill');
+  const exp = JSON.parse(fs.readFileSync(path.join(dir, 'expected.json'), 'utf8'));
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('0');
+  await modalButton(page, 'Open shift');
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#bk-import').setInputFiles(path.join(dir, 'restore.json'));
+  await modalButton(page, 'Restore');
+  await expect(page.locator('#toast')).toContainText('Backup restored');
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(1200);
+  const got = await page.evaluate(async () => {
+    const st = await import('/js/store.js');
+    const o = await st.allOrders(), p = await st.allPurchases(), s = await st.allShifts();
+    return { orders: o.length, paid: o.filter(x => x.status === 'paid').reduce((t, x) => t + x.total, 0), purchases: p.length, shifts: s.length,
+      sample: o.find(x => x.id === 'aaaaaaaa-0000-0000-0000-000000000001') };
+  });
+  expect({ orders: got.orders, paid: got.paid, purchases: got.purchases, shifts: got.shifts }).toEqual(exp);
+  expect(typeof got.sample.createdAt).toBe('number');
+  expect(got.sample).toMatchObject({ total: 5500, tendered: 10000, change: 4500, payments: [{ method: 'cash', amount: 5500 }], kitchenStatus: 'preparing' });
+});

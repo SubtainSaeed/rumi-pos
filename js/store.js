@@ -140,8 +140,39 @@ export async function exportBackup() {
   }, null, 1);
 }
 
+// Laptop backups hold the cloud tables as stored; turn them back into this app's records.
+const ms = t => (t ? Date.parse(t) : undefined);
+export function fromCloudBackup(c) {
+  const T = c.tables || {}, act = r => r.active !== false;
+  const cafe = (T.settings || []).find(s => s.key === 'cafe');
+  return {
+    app: 'rumi-pos', version: 1, exportedAt: c.exportedAt,
+    settings: cafe ? cafe.value : {},
+    staff: (T.staff || []).filter(act).map(s => ({ id: s.id, name: s.name, role: s.role, pinHash: s.pin_hash, mustChange: s.must_change })),
+    menu: (T.menu_items || []).length ? {
+      categories: T.menu_categories.filter(act).sort((a, b) => a.sort - b.sort).map(x => ({ id: x.id, name: x.name_en, nameAr: x.name_ar, icon: x.icon, sort: x.sort })),
+      modGroups: (T.modifier_groups || []).map(g => ({ id: g.id, name: g.name_en, nameAr: g.name_ar, hint: g.hint_en || '', min: g.min, max: g.max, options: g.options })),
+      items: T.menu_items.filter(act).sort((a, b) => a.sort - b.sort).map(i => ({ id: i.id, catId: i.cat_id, name: i.name_en, nameAr: i.name_ar, desc: i.desc_en || '', descAr: i.desc_ar || '',
+        price: Number(i.price), modGroups: i.mod_groups || [], soldOut: i.sold_out, image: i.image || undefined, popular: i.popular, sort: i.sort })),
+    } : null,
+    heads: (T.purchase_heads || []).map(h => ({ id: h.id, name: h.name_en, nameAr: h.name_ar, isDefault: h.is_default, active: h.active, sort: h.sort })),
+    suppliers: (T.suppliers || []).map(s => ({ id: s.id, name: s.name, phone: s.phone || '', notes: s.notes || '', active: s.active })),
+    orders: (T.orders || []).map(o => ({ id: o.id, no: o.no, day: o.day, status: o.status, source: o.source, type: o.type, table: o.table_no || '', customer: o.customer || {},
+      lines: o.lines, discount: o.discount, subtotal: Number(o.subtotal), discountAmt: Number(o.discount_amt), tax: Number(o.tax), total: Number(o.total),
+      vatRate: Number(o.vat_rate), vatInclusive: o.vat_inclusive, payments: o.payments, tendered: Number(o.tendered), change: Number(o.change_amt),
+      staffId: o.staff_id, staffName: o.staff_name, shiftId: o.shift_id, createdAt: ms(o.created_at), paidAt: ms(o.paid_at), kitchenStatus: o.kitchen_status || undefined,
+      kitchenAt: o.kitchen_at, voidReason: o.void_reason || undefined, voidBy: o.void_by || undefined, voidAt: ms(o.void_at), onlineOrderId: o.online_order_id || undefined, onlineClosed: !!o.online_order_id })),
+    shifts: (T.shifts || []).map(s => ({ id: s.id, status: s.status, openedAt: ms(s.opened_at), openedBy: s.opened_by, float: Number(s.float), closedAt: ms(s.closed_at), closedBy: s.closed_by,
+      counted: s.counted == null ? undefined : Number(s.counted), expected: s.expected_client == null ? undefined : Number(s.expected_client), diff: s.diff == null ? undefined : Number(s.diff) })),
+    purchases: (T.purchases || []).map(p => ({ id: p.id, day: p.day, headId: p.head_id, supplierId: p.supplier_id, description: p.description, invoiceNo: p.invoice_no || '',
+      amount: Number(p.amount), method: p.method, shiftId: p.shift_id, staffName: p.staff_name, createdAt: ms(p.created_at), status: p.status,
+      voidReason: p.void_reason || undefined, voidBy: p.void_by || undefined, voidAt: ms(p.void_at) })),
+  };
+}
+
 export async function importBackup(text) {
-  const data = JSON.parse(text);
+  let data = JSON.parse(text);
+  if (data.app === 'rumi-cloud-backup') data = fromCloudBackup(data);
   if (data.app !== 'rumi-pos' || !Array.isArray(data.orders)) throw new Error('This is not a RUMI POS backup file.');
   saveSettings(data.settings || {});
   if (Array.isArray(data.staff) && data.staff.length) saveStaff(data.staff);

@@ -11,7 +11,7 @@ Rollback: `git checkout cp0-local-only` = v1 local-only POS (live on GitHub Page
 | 4 | Sync (`js/sync.js`): IDB outbox (v3) → push_config then sync_push in 200-record batches, per-record fallback isolates bad rows, 401 refresh, Settings→Cloud sync; mocked-server test passes. Pull = CP6 | done (tag cp4) |
 | 5 | QR menu `menu/` (artifact cd1e1ab2 files+photos, ids aligned to POS), AR default/EN, sauces/meal options, live price+sold-out from public_menu, place_online_order + status poll, PDPL consent; `menu/poster.html` A4 QR (`py ops/make_menu_qr.py <url>` regenerates); `menu/js/config.js` gets URL+anon key at CP9 | done (tag cp5) |
 | 6 | `owner.html` (password+TOTP MFA, dash_summary: sales/expenses/profit/cash flow/shift diffs/backup age), `kitchen.html` (separate device, kitchen_tickets, no prices), POS 🛎 QR inbox → accept → held order + kitchen → pay at car → complete_online_order; local Kitchen staff role; migration 0004 (+5 DB checks) | done (tag cp6) |
-| 7 | Laptop backup (`ops/backup`): DPAPI, AES, 6h task, 365d, Telegram, restore drill | todo |
+| 7 | `ops/backup`: rumi-backup.ps1 (backup role, paged tables, AES-256+HMAC, 365d prune, record_backup_run, PII purge, Telegram on fail), setup-secrets (DPAPI), install-task (6h, StartWhenAvailable, verified+removed), rumi-decrypt; POS restores cloud format; drill.sh (PG+PostgREST) 7 checks + Playwright restore pass | done (tag cp7) |
 | 8 | Historical import CSV/XLSX | blocked: need old POS export file |
 | 9 | Provision Supabase + Cloudflare Pages, make repo private, retire GH Pages | needs user |
 
