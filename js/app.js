@@ -8,6 +8,7 @@ import { renderOrders, renderKitchen } from './orders.js';
 import { renderShift, loadShift, openShiftDialog } from './shift.js';
 import { renderReports } from './reports.js';
 import { renderPurchases } from './purchases.js';
+import { startSync } from './sync.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
 
 const VIEWS = {
@@ -62,8 +63,10 @@ function showLogin() {
   };
 }
 
+let syncStarted = false;
 async function enter() {
   await loadShift();
+  if (!syncStarted) { syncStarted = true; startSync(); }
   app.innerHTML = `<header class="topbar">
       <img src="assets/logo-white.png" alt="RUMI Café" class="top-logo">
       <nav class="nav" aria-label="Main"></nav>

@@ -1,9 +1,9 @@
 // Offline support: precache the app shell, cache Google Fonts on first use.
-const VERSION = 'rumi-pos-v4';
+const VERSION = 'rumi-pos-v5';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ctx.js', 'js/util.js', 'js/store.js', 'js/defaults.js', 'js/calc.js', 'js/ui.js',
-  'js/print.js', 'js/sell.js', 'js/shift.js', 'js/orders.js', 'js/reports.js', 'js/purchases.js', 'js/admin.js',
+  'js/print.js', 'js/sell.js', 'js/shift.js', 'js/orders.js', 'js/reports.js', 'js/purchases.js', 'js/sync.js', 'js/admin.js',
   'assets/logo-white.png', 'assets/logo-dark.png', 'assets/review-qr.svg', 'assets/icon-192.png', 'assets/icon-512.png',
 ];
 

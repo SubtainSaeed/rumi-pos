@@ -3,6 +3,8 @@ import { S, reloadConfig, requireAdmin } from './ctx.js';
 import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, fmtDateTime } from './util.js';
 import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, resetAll, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
+import { connect, disconnect, syncNow, syncState, isConfigured, rejectedList, onSync } from './sync.js';
+import { getCloud } from './store.js';
 
 let tab = 'items', catFilter = 'all';
 
@@ -164,6 +166,10 @@ export function renderSettings(root) {
           <td class="right"><button class="btn small ghost" data-act="edit">Edit</button> <button class="btn small ghost" data-act="pin">Reset PIN</button> <button class="btn small ghost danger" data-act="del">Delete</button></td></tr>`).join('')}
       </tbody></table>
       <button class="btn primary" id="staff-add">+ Add staff</button></div>
+    <div class="card"><h2>Cloud sync</h2>
+      <p class="muted">Sends finished orders, purchases and shifts to the café's private Supabase database. The till keeps working offline and catches up when the internet is back.</p>
+      <p id="sy-status" class="small"></p>
+      <div class="btn-row" id="sy-btns"></div></div>
     <div class="card"><h2>Backup &amp; data</h2>
       <p class="muted">All data lives on this device. Download a backup every day and keep it safe (e.g. on Google Drive).</p>
       <p id="bk-status" class="small"></p>
@@ -200,6 +206,30 @@ export function renderSettings(root) {
       if (await confirmDialog('Delete staff?', `Remove ${st.name}? Their past orders stay.`, 'Delete', true)) { saveStaff(all.filter(x => x !== st)); renderSettings(root); }
     }
   };
+  const drawSync = () => {
+    const el = $('#sy-status', root); if (!el) return;
+    const c = getCloud(), rej = rejectedList();
+    el.innerHTML = isConfigured()
+      ? `Connected to <b>${esc(c.url)}</b> as ${esc(c.email || '')}<br>Last sync: <b id="sy-last">${syncState.last ? fmtDateTime(syncState.last) : 'not yet'}</b> · Waiting to send: <b id="sy-pending">${syncState.pending}</b>
+         ${syncState.error ? `<br><b class="danger-text">Last error: ${esc(syncState.error)}</b>` : ''}
+         ${rej.length ? `<br><b class="danger-text">${rej.length} record(s) refused by the server</b> — ${rej.slice(0, 3).map(r => esc(`${r.kind} ${r.no ?? ''} ${r.reason}`)).join('; ')}` : ''}`
+      : 'Not connected. Everything stays on this device.';
+    $('#sy-btns', root).innerHTML = isConfigured()
+      ? '<button class="btn primary" id="sy-now">Sync now</button><button class="btn ghost" id="sy-off">Disconnect</button>'
+      : '<button class="btn primary" id="sy-on">Connect…</button>';
+    $('#sy-now', root)?.addEventListener('click', async () => { await syncNow(S.user.name); toast(syncState.error ? 'Sync failed — see error' : 'Synced', syncState.error ? 'err' : 'ok'); });
+    $('#sy-off', root)?.addEventListener('click', async () => { if (await confirmDialog('Disconnect cloud?', 'This tablet will stop sending data. Local data is kept.', 'Disconnect', true)) { disconnect(); drawSync(); } });
+    $('#sy-on', root)?.addEventListener('click', async () => {
+      const v = await formDialog('Connect to cloud', [
+        { name: 'url', label: 'Project URL', value: c.url || '', placeholder: 'https://xxxx.supabase.co', required: true },
+        { name: 'anonKey', label: 'Public (anon) key', value: c.anonKey || '', required: true },
+        { name: 'email', label: 'Till account email', value: c.email || '', required: true },
+        { name: 'password', label: 'Till account password', type: 'password', required: true },
+      ], 'Connect', async x => { try { await connect(x.url, x.anonKey, x.email, x.password); return syncState.error || null; } catch (e) { return e.message; } });
+      if (v) { toast('Connected — history is uploading'); drawSync(); }
+    });
+  };
+  drawSync(); onSync(drawSync);
   const drawBk = async () => {
     const last = lastBackupAt(), safe = await isStorageProtected();
     $('#bk-status', root).innerHTML = `Last backup: <b>${last ? fmtDateTime(last) : 'never'}</b><br>Storage: ${safe ? '<b class="ok-text">protected — the browser will not auto-delete it</b>' : '<b class="danger-text">not protected yet</b> (install the app from the Chrome menu, then reopen it)'}`;

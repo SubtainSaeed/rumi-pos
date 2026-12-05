@@ -1,0 +1,127 @@
+// Cloud sync: every finished order / purchase / shift goes into an IndexedDB outbox and is pushed to Supabase
+// (rpc sync_push). The server de-duplicates by id, so retries are safe (idempotent). Config (menu, staff,
+// heads, suppliers, settings) is pushed first when it changed, so purchases never reference unknown heads.
+import { outboxAll, outboxDelete, queueAll, getCloud, saveCloud, configDirty, clearConfigDirty, getMenu, getStaff, getSettings, getHeads, getSuppliers, onChange } from './store.js';
+
+const URL_RE = /^https:\/\/[a-z0-9-]+\.supabase\.co$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BATCH = 200;
+let running = null, timer = null;
+export const syncState = { last: 0, error: '', pending: 0 };
+const listeners = new Set();
+export const onSync = fn => listeners.add(fn);
+const emit = () => listeners.forEach(fn => fn(syncState));
+
+export const isConfigured = () => { const c = getCloud(); return !!(c.url && c.anonKey && c.refresh); };
+export const rejectedList = () => getCloud().rejected || [];
+
+async function auth(body, grant) {
+  const c = getCloud();
+  const r = await fetch(`${c.url}/auth/v1/token?grant_type=${grant}`, {
+    method: 'POST', headers: { apikey: c.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error_description || j.msg || `Sign-in failed (${r.status})`);
+  saveCloud({ ...getCloud(), access: j.access_token, refresh: j.refresh_token, expiresAt: Date.now() + (j.expires_in - 60) * 1000 });
+}
+
+/** One-time device sign-in with the till account (email + password typed by the owner). */
+export async function connect(url, anonKey, email, password) {
+  url = url.trim().replace(/\/+$/, '');
+  if (!URL_RE.test(url)) throw new Error('Project URL must look like https://xxxx.supabase.co');
+  saveCloud({ ...getCloud(), url, anonKey: anonKey.trim(), email: email.trim(), rejected: [] });
+  await auth({ email: email.trim(), password }, 'password');
+  await queueAll(); // first connection uploads all existing history
+  saveCloud({ ...getCloud(), configDirtyAll: true });
+  return syncNow();
+}
+export function disconnect() { const c = getCloud(); saveCloud({ url: c.url, anonKey: c.anonKey }); emit(); }
+
+async function token() {
+  const c = getCloud();
+  if (!c.access || Date.now() > (c.expiresAt || 0)) await auth({ refresh_token: c.refresh }, 'refresh_token');
+  return getCloud().access;
+}
+
+async function rpc(name, args, retried) {
+  const c = getCloud();
+  const r = await fetch(`${c.url}/rest/v1/rpc/${name}`, {
+    method: 'POST', headers: { apikey: c.anonKey, Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args) });
+  if (r.status === 401 && !retried) { saveCloud({ ...getCloud(), expiresAt: 0 }); return rpc(name, args, true); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) { const e = new Error(j?.message || `Server error ${r.status}`); e.server = true; throw e; }
+  return j;
+}
+export { rpc as cloudRpc };
+
+async function pushConfig(staffName) {
+  const all = getCloud().configDirtyAll;
+  const d = all ? { menu: 1, staff: 1, settings: 1, heads: 1, suppliers: 1 } : configDirty();
+  if (!Object.keys(d).length) return;
+  const p = {};
+  if (d.menu) p.menu = getMenu();
+  if (d.staff) p.staff = getStaff().map(({ id, name, role, pinHash, mustChange }) => ({ id, name, role, pinHash, mustChange }));
+  if (d.settings) p.settings = getSettings();
+  if (d.heads) p.heads = getHeads();
+  if (d.suppliers) p.suppliers = getSuppliers();
+  await rpc('push_config', { p, p_staff_name: staffName || 'device' });
+  clearConfigDirty(); saveCloud({ ...getCloud(), configDirtyAll: false });
+}
+
+function reject(entry, reason) {
+  const c = getCloud();
+  c.rejected = [{ key: entry.key, kind: entry.kind, no: entry.rec.no, amount: entry.rec.total ?? entry.rec.amount, reason, at: Date.now() }, ...(c.rejected || [])].slice(0, 200);
+  saveCloud(c);
+}
+
+async function pushBatch(entries) {
+  const p = { orders: [], purchases: [], shifts: [] };
+  entries.forEach(e => p[e.kind + 's'].push(e.rec));
+  const res = await rpc('sync_push', { p });
+  for (const r of res) {
+    const e = entries.find(x => x.kind === r.kind && x.rec.id === r.id); if (!e) continue;
+    if (String(r.result).startsWith('rejected')) reject(e, r.result);
+    await outboxDelete(e.key, e.v);
+  }
+}
+
+export function syncNow(staffName) {
+  if (running) return running;
+  running = (async () => {
+    if (!isConfigured() || !navigator.onLine) return syncState;
+    try {
+      await pushConfig(staffName);
+      let entries = await outboxAll();
+      for (const e of entries.filter(x => !UUID_RE.test(x.rec.id || ''))) { reject(e, 'rejected:invalid id'); await outboxDelete(e.key, e.v); }
+      entries = (await outboxAll()).sort((a, b) => a.seq - b.seq);
+      for (let i = 0; i < entries.length; i += BATCH) {
+        const chunk = entries.slice(i, i + BATCH);
+        try { await pushBatch(chunk); } catch (err) {
+          if (!err.server) throw err;
+          // the whole batch rolled back on the server: retry one by one to isolate the bad record
+          for (const e of chunk) {
+            try { await pushBatch([e]); } catch (e2) { if (!e2.server) throw e2; reject(e, 'rejected:' + e2.message); await outboxDelete(e.key, e.v); }
+          }
+        }
+      }
+      Object.assign(syncState, { last: Date.now(), error: '' });
+      saveCloud({ ...getCloud(), lastSync: syncState.last });
+    } catch (err) {
+      syncState.error = err.message || String(err);
+    } finally {
+      syncState.pending = (await outboxAll()).length;
+      running = null; emit();
+    }
+    return syncState;
+  })();
+  return running;
+}
+
+export function startSync() {
+  syncState.last = getCloud().lastSync || 0;
+  const kick = () => { clearTimeout(timer); timer = setTimeout(() => syncNow(), 3000); };
+  onChange(k => { if (['orders', 'purchases', 'shifts', 'config'].includes(k)) kick(); });
+  addEventListener('online', kick);
+  setInterval(() => syncNow(), 60000);
+  kick();
+}

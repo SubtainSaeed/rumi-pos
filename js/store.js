@@ -4,22 +4,29 @@ import { hashPin, dayKey } from './util.js';
 
 const LS = {
   settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter', lastBackup: 'rumi.lastBackup', heads: 'rumi.heads', suppliers: 'rumi.suppliers',
+  cloud: 'rumi.cloud', dirty: 'rumi.sync.dirty',
 };
 const read = (k, fallback) => {
   try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
 };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
+// config changes are marked dirty so the sync engine pushes them to the cloud
+const writeCfg = (kind, v) => { write(LS[kind], v); write(LS.dirty, { ...read(LS.dirty, {}), [kind]: 1 }); notify('config'); };
+export const configDirty = () => read(LS.dirty, {});
+export const clearConfigDirty = () => localStorage.removeItem(LS.dirty);
+export const getCloud = () => read(LS.cloud, {});
+export const saveCloud = c => write(LS.cloud, c);
 export const getSettings = () => ({ ...DEFAULT_SETTINGS, ...read(LS.settings, {}) });
-export const saveSettings = s => write(LS.settings, s);
+export const saveSettings = s => writeCfg('settings', s);
 export const getMenu = () => read(LS.menu, null) || defaultMenu();
-export const saveMenu = m => write(LS.menu, m);
+export const saveMenu = m => writeCfg('menu', m);
 export const getStaff = () => read(LS.staff, []);
 export const getHeads = () => read(LS.heads, null) || DEFAULT_HEADS.map(h => ({ ...h }));
-export const saveHeads = h => write(LS.heads, h);
+export const saveHeads = h => writeCfg('heads', h);
 export const getSuppliers = () => read(LS.suppliers, []);
-export const saveSuppliers = s => write(LS.suppliers, s);
-export const saveStaff = s => write(LS.staff, s);
+export const saveSuppliers = s => writeCfg('suppliers', s);
+export const saveStaff = s => writeCfg('staff', s);
 
 export async function ensureSeed() {
   if (!localStorage.getItem(LS.menu)) saveMenu(defaultMenu());
@@ -43,12 +50,13 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('rumi-pos', 2);
+      const req = indexedDB.open('rumi-pos', 3);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('orders')) d.createObjectStore('orders', { keyPath: 'id' }).createIndex('day', 'day');
         if (!d.objectStoreNames.contains('shifts')) d.createObjectStore('shifts', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('purchases')) d.createObjectStore('purchases', { keyPath: 'id' }).createIndex('day', 'day');
+        if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'key' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -74,15 +82,34 @@ function notify(kind) {
 }
 channel && (channel.onmessage = e => listeners.forEach(fn => fn(e.data)));
 
-export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); notify('orders'); return o; };
+// ---------- sync outbox: latest snapshot of each finished record, removed once the server confirms it ----------
+const FINAL = ['paid', 'void', 'refunded'];
+let seqN = 0;
+const nextSeq = () => Date.now() * 1000 + (seqN++ % 1000);
+function queue(kind, rec) {
+  if (kind === 'order' && !FINAL.includes(rec.status)) return;
+  const v = nextSeq();
+  return tx('outbox', 'readwrite', s => s.put({ key: `${kind}:${rec.id}`, kind, rec: JSON.parse(JSON.stringify(rec)), seq: v, v }));
+}
+export const outboxAll = () => tx('outbox', 'readonly', s => s.getAll());
+export async function outboxDelete(key, v) {
+  await tx('outbox', 'readwrite', s => { const r = s.get(key); r.onsuccess = () => { if (r.result?.v === v) s.delete(key); }; });
+}
+export async function queueAll() {
+  for (const sh of await allShifts()) await queue('shift', sh);
+  for (const o of await allOrders()) await queue('order', o);
+  for (const p of await allPurchases()) await queue('purchase', p);
+}
+
+export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); await queue('order', o); notify('orders'); return o; };
 export const getOrder = id => tx('orders', 'readonly', s => s.get(id));
 export const allOrders = () => tx('orders', 'readonly', s => s.getAll());
 export async function ordersBetween(fromDay, toDay) {
   return tx('orders', 'readonly', s => s.index('day').getAll(IDBKeyRange.bound(fromDay, toDay)));
 }
-export const putShift = async sh => { await tx('shifts', 'readwrite', s => s.put(sh)); notify('shifts'); return sh; };
+export const putShift = async sh => { await tx('shifts', 'readwrite', s => s.put(sh)); await queue('shift', sh); notify('shifts'); return sh; };
 export const allShifts = () => tx('shifts', 'readonly', s => s.getAll());
-export const putPurchase = async p => { p.updatedAt = Date.now(); await tx('purchases', 'readwrite', s => s.put(p)); notify('purchases'); return p; };
+export const putPurchase = async p => { p.updatedAt = Date.now(); await tx('purchases', 'readwrite', s => s.put(p)); await queue('purchase', p); notify('purchases'); return p; };
 export const allPurchases = () => tx('purchases', 'readonly', s => s.getAll());
 export async function purchasesBetween(fromDay, toDay) {
   return tx('purchases', 'readonly', s => s.index('day').getAll(IDBKeyRange.bound(fromDay, toDay)));
@@ -125,6 +152,7 @@ export async function importBackup(text) {
   await tx('orders', 'readwrite', s => { s.clear(); data.orders.forEach(o => s.put(o)); });
   await tx('shifts', 'readwrite', s => { s.clear(); (data.shifts || []).forEach(o => s.put(o)); });
   await tx('purchases', 'readwrite', s => { s.clear(); (data.purchases || []).forEach(o => s.put(o)); });
+  await queueAll(); // server ignores records it already has
   notify('orders');
 }
 
@@ -133,4 +161,5 @@ export async function resetAll() {
   await tx('orders', 'readwrite', s => s.clear());
   await tx('shifts', 'readwrite', s => s.clear());
   await tx('purchases', 'readwrite', s => s.clear());
+  await tx('outbox', 'readwrite', s => s.clear());
 }

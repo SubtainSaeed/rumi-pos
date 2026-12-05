@@ -301,3 +301,70 @@ test('purchases: drawer pay-out, custom heads, profit and void', async ({ page }
   await page.locator('.nav [data-v=shift]').click();
   await expect(page.locator('#shift-expected')).toHaveText('OMR 20.000');
 });
+
+test('cloud sync: offline queue, retry, idempotent push, bad record isolated', async ({ page }) => {
+  const server = { orders: new Map(), purchases: new Map(), shifts: new Map(), config: 0, calls: 0, down: true, logins: 0 };
+  await page.route('https://demo.supabase.co/**', async route => {
+    const url = route.request().url();
+    if (server.down) return route.abort('internetdisconnected');
+    if (url.includes('/auth/v1/token')) { server.logins++; return route.fulfill({ json: { access_token: 'a' + server.logins, refresh_token: 'r', expires_in: 3600 } }); }
+    const body = route.request().postDataJSON();
+    if (url.endsWith('/rpc/push_config')) { server.config++; return route.fulfill({ status: 204, body: '' }); }
+    server.calls++;
+    const p = body.p, res = [];
+    if (p.purchases.some(x => x.description === 'POISON')) return route.fulfill({ status: 400, json: { message: 'invalid input syntax' } });
+    for (const k of ['orders', 'purchases', 'shifts']) for (const r of p[k]) {
+      const m = server[k], had = m.has(r.id);
+      m.set(r.id, r);
+      res.push({ kind: k.slice(0, -1), id: r.id, result: had ? 'duplicate' : 'ok' });
+    }
+    return route.fulfill({ json: res });
+  });
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('10.000');
+  await modalButton(page, 'Open shift');
+  await addSimple(page, 'Water');
+  await page.locator('#btn-pay').click();
+  await top(page).locator('[data-q=exact]').click();
+  await top(page).locator('#pay-go').click();
+  await expect(top(page)).toContainText('paid');
+  await modalButton(page, 'New order');
+
+  await page.locator('.nav [data-v=settings]').click();
+  await page.locator('#sy-on').click();
+  const m = top(page);
+  await m.locator('input[name=url]').fill('https://demo.supabase.co');
+  await m.locator('input[name=anonKey]').fill('anon');
+  await m.locator('input[name=email]').fill('till@example.com');
+  await m.locator('input[name=password]').fill('x');
+  await modalButton(page, 'Connect');
+  await expect(m.locator('.form-error')).toBeVisible(); // server unreachable → stays on the form
+  server.down = false;
+  await modalButton(page, 'Connect');
+  await expect(page.locator('#sy-pending')).toHaveText('0');
+  expect(server.orders.size).toBe(1);
+  expect(server.shifts.size).toBe(1);
+  expect(server.config).toBe(1);
+
+  // a purchase made offline waits in the outbox, then goes up once; a re-push is a harmless duplicate
+  server.down = true;
+  await page.evaluate(async () => {
+    const st = await import('/js/store.js');
+    await st.putPurchase({ id: crypto.randomUUID(), day: '2026-12-05', headId: 'gas', amount: 1500, method: 'cash_other', status: 'active', createdAt: Date.now() });
+    await st.putPurchase({ id: crypto.randomUUID(), day: '2026-12-05', headId: 'gas', amount: 100, method: 'cash_other', status: 'active', description: 'POISON', createdAt: Date.now() });
+  });
+  await page.locator('#sy-now').click();
+  await expect(page.locator('#sy-pending')).toHaveText('2');
+  server.down = false;
+  await page.locator('#sy-now').click();
+  await expect(page.locator('#sy-pending')).toHaveText('0');
+  expect(server.purchases.size).toBe(1); // the good one landed, the poison one was isolated and reported
+  await expect(page.locator('#sy-status')).toContainText('refused by the server');
+  const before = server.orders.size;
+  await page.evaluate(async () => { const st = await import('/js/store.js'); await st.queueAll(); });
+  await page.locator('#sy-now').click();
+  await expect(page.locator('#sy-pending')).toHaveText('0');
+  expect(server.orders.size).toBe(before);
+});
