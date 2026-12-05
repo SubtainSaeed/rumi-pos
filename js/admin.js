@@ -239,8 +239,8 @@ export function renderSettings(root) {
     $('#sy-off', root)?.addEventListener('click', async () => { if (await confirmDialog('Disconnect cloud?', 'This tablet will stop sending data. Local data is kept.', 'Disconnect', true)) { disconnect(); drawSync(); } });
     $('#sy-on', root)?.addEventListener('click', async () => {
       const v = await formDialog('Connect to cloud', [
-        { name: 'url', label: 'Project URL', value: c.url || '', placeholder: 'https://xxxx.supabase.co', required: true },
-        { name: 'anonKey', label: 'Public (anon) key', value: c.anonKey || '', required: true },
+        { name: 'url', label: 'Project URL', value: c.url || self.RUMI_CLOUD?.url || '', placeholder: 'https://xxxx.supabase.co', required: true },
+        { name: 'anonKey', label: 'Public (anon) key', value: c.anonKey || self.RUMI_CLOUD?.anonKey || '', required: true },
         { name: 'email', label: 'Till account email', value: c.email || '', required: true },
         { name: 'password', label: 'Till account password', type: 'password', required: true },
       ], 'Connect', async x => { try { await connect(x.url, x.anonKey, x.email, x.password); return syncState.error || null; } catch (e) { return e.message; } });
