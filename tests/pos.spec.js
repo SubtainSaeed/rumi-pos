@@ -757,3 +757,92 @@ test('a till that is not connected to the cloud stays responsive (no sync loop)'
   expect(Date.now() - t).toBeLessThan(1000);
   await expect(page.locator('#grand-total')).toHaveText('OMR 0.300');
 });
+
+test('staff: super admin manages admins, and every change shows who did it in Activity', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  const settings = () => page.locator('.nav [data-v=settings]').click();
+  const addStaff = async (name, role, p) => {
+    await page.locator('#staff-add').click();
+    await top(page).locator('input[name=name]').fill(name);
+    await top(page).locator('select[name=role]').selectOption(role);
+    await modalButton(page, 'Save');
+    await pin(page, p); await pin(page, p);
+    await expect(page.locator('#staff-rows')).toContainText(name);
+  };
+  const login = async (name, p, np) => {
+    await page.locator('#user-chip').click(); await top(page).locator('[data-a=lock]').click();
+    await page.locator('.staff-tile', { hasText: name }).click(); await pin(page, p);
+    if (np) { await pin(page, np); await pin(page, np); }
+    await expect(page.locator('#user-chip')).toContainText(name);
+  };
+  const row = name => page.locator('#staff-rows tr').filter({ has: page.locator('td:first-child b', { hasText: exact(name) }) });
+
+  await test.step('first admin creates the super admin; super admin adds two admins and removes the default Admin', async () => {
+    await settings();
+    await addStaff('Subtain', 'super', '1357');
+    await login('Subtain', '1357', '1470');
+    await settings();
+    await addStaff('Tayyab', 'admin', '3690');
+    await addStaff('Saud', 'admin', '4826');
+    await row('Admin').locator('[data-act=del]').click(); await modalButton(page, 'Delete');
+    await expect(row('Admin')).toHaveCount(0);
+    await expect(row('Subtain')).toContainText('Super admin');
+    await expect(row('Subtain').locator('[data-act=del]')).toHaveCount(0); // cannot delete yourself
+  });
+
+  await test.step('an admin cannot touch other admins or create admins', async () => {
+    await login('Tayyab', '3690', '3691');
+    await expect(page.locator('.staff-tile')).toHaveCount(0);
+    await settings();
+    await expect(row('Subtain')).toContainText('Super admin only');
+    await expect(row('Saud')).toContainText('Super admin only');
+    await expect(row('Tayyab').locator('[data-act=edit]')).toHaveCount(1); // own name / PIN
+    await page.locator('#staff-add').click();
+    await expect(top(page).locator('select[name=role] option')).toHaveText(['Cashier', 'Kitchen (kitchen screen only)']);
+    await modalButton(page, 'Cancel');
+  });
+
+  await test.step('menu add / change / remove by Tayyab is logged with his name', async () => {
+    await page.locator('.nav [data-v=menu]').click();
+    await page.locator('#m-add').click();
+    await top(page).locator('input[name=name]').fill('Iced Spanish Latte');
+    await top(page).locator('input[name=price]').fill('1.800');
+    await modalButton(page, 'Save');
+    const item = page.locator('tr', { hasText: 'Iced Spanish Latte' });
+    await item.locator('[data-act=edit]').click();
+    await top(page).locator('input[name=price]').fill('2.000');
+    await modalButton(page, 'Save');
+    await item.locator('[data-act=del]').click(); await modalButton(page, 'Delete');
+    await expect(item).toHaveCount(0);
+  });
+
+  await test.step('Activity shows who added, changed and removed what — never PIN hashes', async () => {
+    await page.locator('.nav [data-v=activity]').click();
+    const list = page.locator('#a-list');
+    const r = (who, act, what) => list.locator('tr', { hasText: what }).filter({ hasText: who }).filter({ hasText: act });
+    await expect(r('Tayyab', 'Added', 'Menu item “Iced Spanish Latte”')).toContainText('Price: OMR 1.800');
+    await expect(r('Tayyab', 'Changed', 'Menu item “Iced Spanish Latte”')).toContainText('Price: OMR 1.800 → OMR 2.000');
+    await expect(r('Tayyab', 'Removed', 'Menu item “Iced Spanish Latte”')).toHaveCount(1);
+    await expect(r('Subtain', 'Removed', 'Staff “Admin”')).toHaveCount(1);
+    await expect(r('Subtain', 'Added', 'Staff “Saud”')).toContainText('Role: Admin');
+    await expect(r('Admin', 'Added', 'Staff “Subtain”')).toContainText('Role: Super admin');
+    await expect(r('Admin', 'Opened', 'Shift')).toHaveCount(1);
+    await page.locator('.view').screenshot({ path: path.join(__dirname, '..', 'test-results', 'activity.png') });
+    await page.locator('#a-who').selectOption('Tayyab');
+    await expect(list.locator('tbody tr')).toHaveCount(3);
+    await page.locator('#a-group').selectOption('staff'); await page.locator('#a-who').selectOption('');
+    await expect(list.locator('tbody tr', { hasText: 'Menu item' })).toHaveCount(0);
+    const raw = await page.evaluate(async () => JSON.stringify(await (await import('/js/store.js')).allActivity()));
+    expect(raw).not.toContain('pbkdf2');
+    const queued = await page.evaluate(async () => (await (await import('/js/store.js')).outboxAll()).filter(e => e.kind === 'activity').length);
+    expect(queued).toBe(7); // 3 staff added, 1 removed, item added/changed/removed — waiting for the cloud log
+  });
+  expect(errors).toEqual([]);
+});

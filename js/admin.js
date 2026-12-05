@@ -1,12 +1,29 @@
 // Admin: menu manager and settings (café info, VAT, staff, backup, reset).
-import { S, reloadConfig } from './ctx.js';
-import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, bizDay, fmtDateTime } from './util.js';
+import { S, reloadConfig, isSuper, ADMIN_ROLES } from './ctx.js';
+import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, bizDay, fmtDateTime, ROLE_LABEL } from './util.js';
 import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
 import { connect, disconnect, syncNow, syncState, isConfigured, rejectedList, onSync } from './sync.js';
 import { getCloud } from './store.js';
 
 let tab = 'items', catFilter = 'all';
+
+// ---------------- staff permissions ----------------
+// Once a Super admin exists, only a Super admin can add, change or remove admin accounts.
+// Admins still manage cashiers and kitchen staff and can rename themselves / change their own PIN.
+const hasSuper = all => all.some(x => x.role === 'super');
+function mayManage(all, target, newRole) {
+  if (isSuper() || !hasSuper(all)) return true;
+  if (target && target.id === S.user.id && (!newRole || newRole === target.role)) return true;
+  return !ADMIN_ROLES.includes(target?.role) && !ADMIN_ROLES.includes(newRole);
+}
+/** Refuses changes that would leave the café without a super admin (or without any admin). */
+function keepsAdmins(all, target, newRole) {
+  const left = all.map(x => x === target ? { ...x, role: newRole } : x).filter(x => x.role);
+  if (hasSuper(all) && !hasSuper(left)) { toast('Keep at least one super admin', 'err'); return false; }
+  if (!left.some(x => ADMIN_ROLES.includes(x.role))) { toast('Keep at least one admin', 'err'); return false; }
+  return true;
+}
 
 // ---------------- menu manager ----------------
 export function renderMenu(root) {
@@ -173,8 +190,8 @@ export function renderSettings(root) {
       <button class="btn primary">Save bank balance</button></form>
     <div class="card"><h2>Staff &amp; PINs</h2>
       <table class="table"><thead><tr><th>Name</th><th>Role</th><th></th></tr></thead><tbody id="staff-rows">
-        ${staff.map(st => `<tr data-id="${st.id}"><td><b>${esc(st.name)}</b>${st.id === S.user.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${st.role === 'admin' ? 'Admin' : st.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td>
-          <td class="right"><button class="btn small ghost" data-act="edit">Edit</button> <button class="btn small ghost" data-act="pin">Reset PIN</button> <button class="btn small ghost danger" data-act="del">Delete</button></td></tr>`).join('')}
+        ${staff.map(st => `<tr data-id="${st.id}"><td><b>${esc(st.name)}</b>${st.id === S.user.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${ROLE_LABEL[st.role] || 'Cashier'}</td>
+          <td class="right">${mayManage(staff, st) ? `<button class="btn small ghost" data-act="edit">Edit</button> <button class="btn small ghost" data-act="pin">Reset PIN</button>${st.id === S.user.id ? '' : ' <button class="btn small ghost danger" data-act="del">Delete</button>'}` : '<span class="muted small">Super admin only</span>'}</td></tr>`).join('')}
       </tbody></table>
       <button class="btn primary" id="staff-add">+ Add staff</button></div>
     <div class="card"><h2>Cloud sync</h2>
@@ -213,6 +230,7 @@ export function renderSettings(root) {
   $('#staff-rows', root).onclick = async e => {
     const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
     const all = getStaff(), st = all.find(x => x.id === e.target.closest('tr').dataset.id);
+    if (!st || !mayManage(all, st)) { toast('Only a super admin can change admin accounts', 'err'); return; }
     if (act === 'edit') staffForm(st, () => renderSettings(root));
     if (act === 'pin') {
       const pin = await newPinDialog(`New PIN for ${st.name}`);
@@ -220,7 +238,7 @@ export function renderSettings(root) {
     }
     if (act === 'del') {
       if (st.id === S.user.id) { toast('You cannot delete yourself', 'err'); return; }
-      if (st.role === 'admin' && all.filter(x => x.role === 'admin').length === 1) { toast('Keep at least one admin', 'err'); return; }
+      if (!keepsAdmins(all, st, null)) return;
       if (await confirmDialog('Delete staff?', `Remove ${st.name}? Their past orders stay.`, 'Delete', true)) { saveStaff(all.filter(x => x !== st)); renderSettings(root); }
     }
   };
@@ -278,15 +296,21 @@ export async function newPinDialog(title) {
 }
 
 async function staffForm(st, done) {
+  const all0 = getStaff(), self = st && st.id === S.user.id;
+  const roles = [{ value: 'cashier', label: 'Cashier' }, { value: 'kitchen', label: 'Kitchen (kitchen screen only)' }];
+  if (mayManage(all0, null, 'admin')) roles.push({ value: 'admin', label: 'Admin' }, { value: 'super', label: 'Super admin (manages admins)' });
+  if (st && !roles.some(r => r.value === st.role)) roles.push({ value: st.role, label: ROLE_LABEL[st.role] });
   const v = await formDialog(st ? 'Edit staff' : 'Add staff', [
     { name: 'name', label: 'Name', value: st?.name, required: true },
-    { name: 'role', label: 'Role', type: 'select', value: st?.role || 'cashier', options: [{ value: 'cashier', label: 'Cashier' }, { value: 'kitchen', label: 'Kitchen (kitchen screen only)' }, { value: 'admin', label: 'Admin' }] },
+    ...(self && !isSuper() && hasSuper(all0) ? [] : [{ name: 'role', label: 'Role', type: 'select', value: st?.role || 'cashier', options: roles }]),
   ]);
   if (!v) return;
   const all = getStaff();
+  v.role = v.role || st.role;
+  if (!mayManage(all, st && all.find(x => x.id === st.id), v.role)) { toast('Only a super admin can add or change admin accounts', 'err'); return; }
   if (st) {
     const cur = all.find(x => x.id === st.id);
-    if (cur.role === 'admin' && v.role !== 'admin' && all.filter(x => x.role === 'admin').length === 1) { toast('Keep at least one admin', 'err'); return; }
+    if (!keepsAdmins(all, cur, v.role)) return;
     Object.assign(cur, v);
     if (cur.id === S.user.id) Object.assign(S.user, v);
   } else {

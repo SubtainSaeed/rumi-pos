@@ -45,6 +45,7 @@ export function dayCutoff(hours) {
 }
 
 export const PAY_LABEL = { cash: 'Cash', card: 'Card', transfer: 'Transfer' };
+export const ROLE_LABEL = { super: 'Super admin', admin: 'Admin', cashier: 'Cashier', kitchen: 'Kitchen' };
 
 export function fmtDateTime(ts) {
   const d = new Date(ts);

@@ -1,5 +1,5 @@
 // Shared runtime state + permission helpers.
-import { getSettings, getMenu, getStaff, saveStaff } from './store.js';
+import { getSettings, getMenu, getStaff, saveStaffQuiet, setActorSource } from './store.js';
 import { hashPin, verifyPinHash, isLegacyHash, setDayCutoff, dayCutoff } from './util.js';
 import { pinPrompt, toast } from './ui.js';
 
@@ -18,7 +18,10 @@ export function reloadConfig() {
 }
 setDayCutoff(dayCutoff(S.settings.hours));
 
-export const isAdmin = () => S.user?.role === 'admin';
+export const ADMIN_ROLES = ['super', 'admin'];
+export const isAdmin = () => ADMIN_ROLES.includes(S.user?.role);
+export const isSuper = () => S.user?.role === 'super';
+setActorSource(() => S.user); // the activity log records the logged-in person
 
 // ---- PIN brute-force guard (per device): 5 free tries, then 30 s lock doubling up to 15 min ----
 const GUARD = 'rumi.pinGuard';
@@ -42,7 +45,7 @@ export async function checkPin(staff, pin) {
   recordOk();
   if (isLegacyHash(staff.pinHash)) {
     const all = getStaff(), me = all.find(x => x.id === staff.id);
-    me.pinHash = await hashPin(pin); saveStaff(all); staff.pinHash = me.pinHash;
+    me.pinHash = await hashPin(pin); saveStaffQuiet(all); staff.pinHash = me.pinHash;
   }
   return true;
 }
@@ -50,7 +53,7 @@ export async function checkPin(staff, pin) {
 export async function findStaffByPin(pin, roleFilter) {
   if (pinLockedFor()) { lockedMessage(); return null; }
   for (const st of getStaff()) {
-    if (roleFilter && st.role !== roleFilter) continue;
+    if (roleFilter && ![].concat(roleFilter).includes(st.role)) continue;
     if (await verifyPinHash(pin, st.pinHash)) { recordOk(); return st; }
   }
   recordFail();
@@ -63,7 +66,7 @@ export async function requireAdmin(reason) {
   if (pinLockedFor()) { lockedMessage(); return null; }
   const pin = await pinPrompt('Admin approval', reason);
   if (!pin) return null;
-  const admin = await findStaffByPin(pin, 'admin');
+  const admin = await findStaffByPin(pin, ADMIN_ROLES);
   if (!admin) { if (pinLockedFor()) lockedMessage(); else toast('Wrong admin PIN', 'err'); return null; }
   return admin;
 }

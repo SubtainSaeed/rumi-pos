@@ -49,7 +49,8 @@ async function rpc(name, args, retried) {
     body: JSON.stringify(args) });
   if (r.status === 401 && !retried) { saveCloud({ ...getCloud(), expiresAt: 0 }); return rpc(name, args, true); }
   const j = await r.json().catch(() => null);
-  if (!r.ok) { const e = new Error(j?.message || `Server error ${r.status}`); e.server = true; throw e; }
+  // 404 = function not on the server yet (migration pending): keep the records queued instead of refusing them
+  if (!r.ok) { const e = new Error(j?.message || `Server error ${r.status}`); e.server = r.status !== 404; throw e; }
   return j;
 }
 export { rpc as cloudRpc };
@@ -129,6 +130,12 @@ async function pushBatch(entries) {
   }
 }
 
+// activity log entries go to the append-only cloud audit log; the server ignores ids it already has
+async function pushActivity(entries) {
+  await rpc('activity_push', { p: entries.map(e => e.rec) });
+  for (const e of entries) await outboxDelete(e.key, e.v);
+}
+
 let followUp = null;
 export function syncNow(staffName) {
   // not connected / offline: nothing to do. Checked before `running` is set — an early return inside the run
@@ -142,13 +149,16 @@ export function syncNow(staffName) {
       let entries = await outboxAll();
       for (const e of entries.filter(x => !UUID_RE.test(x.rec.id || ''))) { reject(e, 'rejected:invalid id'); await outboxDelete(e.key, e.v); }
       entries = (await outboxAll()).sort((a, b) => a.seq - b.seq);
-      for (let i = 0; i < entries.length; i += BATCH) {
-        const chunk = entries.slice(i, i + BATCH);
-        try { await pushBatch(chunk); } catch (err) {
-          if (!err.server) throw err;
-          // the whole batch rolled back on the server: retry one by one to isolate the bad record
-          for (const e of chunk) {
-            try { await pushBatch([e]); } catch (e2) { if (!e2.server) throw e2; reject(e, 'rejected:' + e2.message); await outboxDelete(e.key, e.v); }
+      const isAct = e => e.kind === 'activity';
+      for (const [list, push] of [[entries.filter(e => !isAct(e)), pushBatch], [entries.filter(isAct), pushActivity]]) {
+        for (let i = 0; i < list.length; i += BATCH) {
+          const chunk = list.slice(i, i + BATCH);
+          try { await push(chunk); } catch (err) {
+            if (!err.server) throw err;
+            // the whole batch rolled back on the server: retry one by one to isolate the bad record
+            for (const e of chunk) {
+              try { await push([e]); } catch (e2) { if (!e2.server) throw e2; reject(e, 'rejected:' + e2.message); await outboxDelete(e.key, e.v); }
+            }
           }
         }
       }
@@ -170,7 +180,7 @@ export function syncNow(staffName) {
 export function startSync() {
   syncState.last = getCloud().lastSync || 0;
   const kick = () => { clearTimeout(timer); timer = setTimeout(() => syncNow(), 3000); };
-  onChange(k => { if (['orders', 'purchases', 'shifts', 'ledger', 'config'].includes(k)) kick(); });
+  onChange(k => { if (['orders', 'purchases', 'shifts', 'ledger', 'activity', 'config'].includes(k)) kick(); });
   addEventListener('online', kick);
   setInterval(() => syncNow(), 20000);
   kick();

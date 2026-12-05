@@ -1,6 +1,7 @@
 // Persistence: settings / staff / menu in localStorage, orders / shifts in IndexedDB.
 import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS } from './defaults.js';
-import { hashPin, bizDay } from './util.js';
+import { hashPin, bizDay, uid } from './util.js';
+import { diffList, diffObject } from './audit.js';
 
 const LS = {
   settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter', lastBackup: 'rumi.lastBackup', heads: 'rumi.heads', suppliers: 'rumi.suppliers',
@@ -18,15 +19,34 @@ export const clearConfigDirty = () => localStorage.removeItem(LS.dirty);
 export const getCloud = () => read(LS.cloud, {});
 export const saveCloud = c => write(LS.cloud, c);
 export const getSettings = () => ({ ...DEFAULT_SETTINGS, ...read(LS.settings, {}) });
-export const saveSettings = s => writeCfg('settings', s);
 export const getMenu = () => read(LS.menu, null) || defaultMenu();
-export const saveMenu = m => writeCfg('menu', m);
 export const getStaff = () => read(LS.staff, []);
 export const getHeads = () => read(LS.heads, null) || DEFAULT_HEADS.map(h => ({ ...h }));
-export const saveHeads = h => writeCfg('heads', h);
 export const getSuppliers = () => read(LS.suppliers, []);
-export const saveSuppliers = s => writeCfg('suppliers', s);
-export const saveStaff = s => writeCfg('staff', s);
+
+// ---------- activity log: every config save records who added / changed / removed what ----------
+let actorOf = () => null, quiet = false;
+export const setActorSource = fn => { actorOf = fn; };
+export async function addActivity(e) {
+  const rec = { id: uid(), at: Date.now(), ...e };
+  await tx('activity', 'readwrite', s => s.put(rec)); await queue('activity', rec); notify('activity');
+  return rec;
+}
+function logChanges(entries) {
+  const a = actorOf();
+  if (quiet || !a || !entries.length) return; // first-run seeding and restores are not someone's edit
+  (async () => { for (const e of entries) await addActivity({ ...e, staff: a.name, staffId: a.id }); })().catch(() => {});
+}
+const logged = (kind, get, diff) => v => { const old = get(); writeCfg(kind, v); logChanges(diff(old, v)); };
+export const saveSettings = logged('settings', getSettings, (a, b) => diffObject('settings', 'Settings', a, b));
+export const saveMenu = logged('menu', getMenu, (a, b) => [...diffList('category', a.categories, b.categories),
+  ...diffList('item', a.items, b.items), ...diffList('modifier group', a.modGroups, b.modGroups)]);
+export const saveHeads = logged('heads', getHeads, (a, b) => diffList('purchase head', a, b));
+export const saveSuppliers = logged('suppliers', getSuppliers, (a, b) => diffList('supplier', a, b));
+export const saveStaff = logged('staff', getStaff, (a, b) => diffList('staff', a, b));
+export const saveStaffQuiet = s => writeCfg('staff', s); // silent hash upgrade on login, not a PIN change
+export const activityBetween = (from, to) => tx('activity', 'readonly', s => s.index('at').getAll(IDBKeyRange.bound(from, to)));
+export const allActivity = () => tx('activity', 'readonly', s => s.getAll());
 
 export async function ensureSeed() {
   if (!localStorage.getItem(LS.menu)) saveMenu(defaultMenu());
@@ -50,7 +70,7 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('rumi-pos', 4);
+      const req = indexedDB.open('rumi-pos', 5);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('orders')) d.createObjectStore('orders', { keyPath: 'id' }).createIndex('day', 'day');
@@ -58,6 +78,7 @@ function db() {
         if (!d.objectStoreNames.contains('purchases')) d.createObjectStore('purchases', { keyPath: 'id' }).createIndex('day', 'day');
         if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'key' });
         if (!d.objectStoreNames.contains('ledger')) d.createObjectStore('ledger', { keyPath: 'id' }).createIndex('day', 'day');
+        if (!d.objectStoreNames.contains('activity')) d.createObjectStore('activity', { keyPath: 'id' }).createIndex('at', 'at');
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -101,6 +122,7 @@ export async function queueAll() {
   for (const o of await allOrders()) await queue('order', o);
   for (const p of await allPurchases()) await queue('purchase', p);
   for (const x of await allLedger()) await queue('ledger', x);
+  for (const x of await allActivity()) await queue('activity', x);
 }
 
 export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); await queue('order', o); notify('orders'); return o; };
@@ -141,7 +163,7 @@ export async function exportBackup() {
     app: 'rumi-pos', version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(), staff: getStaff(), menu: getMenu(), counter: read(LS.counter, null),
     heads: getHeads(), suppliers: getSuppliers(),
-    orders: await allOrders(), shifts: await allShifts(), purchases: await allPurchases(), ledger: await allLedger(),
+    orders: await allOrders(), shifts: await allShifts(), purchases: await allPurchases(), ledger: await allLedger(), activity: await allActivity(),
   }, null, 1);
 }
 
@@ -182,16 +204,22 @@ export async function importBackup(text) {
   let data = JSON.parse(text);
   if (data.app === 'rumi-cloud-backup') data = fromCloudBackup(data);
   if (data.app !== 'rumi-pos' || !Array.isArray(data.orders)) throw new Error('This is not a RUMI POS backup file.');
-  saveSettings(data.settings || {});
-  if (Array.isArray(data.staff) && data.staff.length) saveStaff(data.staff);
-  if (data.menu?.items) saveMenu(data.menu);
-  if (data.counter) write(LS.counter, data.counter);
-  if (Array.isArray(data.heads)) saveHeads(data.heads);
-  if (Array.isArray(data.suppliers)) saveSuppliers(data.suppliers);
+  quiet = true; // one "restored backup" entry instead of hundreds of diffs
+  try {
+    saveSettings(data.settings || {});
+    if (Array.isArray(data.staff) && data.staff.length) saveStaff(data.staff);
+    if (data.menu?.items) saveMenu(data.menu);
+    if (data.counter) write(LS.counter, data.counter);
+    if (Array.isArray(data.heads)) saveHeads(data.heads);
+    if (Array.isArray(data.suppliers)) saveSuppliers(data.suppliers);
+  } finally { quiet = false; }
   await tx('orders', 'readwrite', s => { s.clear(); data.orders.forEach(o => s.put(o)); });
   await tx('shifts', 'readwrite', s => { s.clear(); (data.shifts || []).forEach(o => s.put(o)); });
   await tx('purchases', 'readwrite', s => { s.clear(); (data.purchases || []).forEach(o => s.put(o)); });
   await tx('ledger', 'readwrite', s => { s.clear(); (data.ledger || []).forEach(o => s.put(o)); });
+  // the activity log is never cleared: entries from the file are merged in
+  await tx('activity', 'readwrite', s => { (data.activity || []).forEach(o => o?.id && s.put(o)); });
+  const a = actorOf(); if (a) await addActivity({ action: 'restore', entity: 'backup', name: 'Restored a backup file', staff: a.name, staffId: a.id, changes: [] });
   await queueAll(); // server ignores records it already has
   notify('orders');
 }

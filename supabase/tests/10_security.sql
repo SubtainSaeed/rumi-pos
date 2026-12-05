@@ -116,6 +116,24 @@ set role authenticated;
 select t.ok((select count(*) from public.orders where day < current_date - 2) = 0, 'cashier cannot read old sales history');
 reset role;
 
+-- ===== staff roles + activity log (0007)
+select t.claims('22222222-2222-2222-2222-222222222222');
+set role authenticated;
+select public.push_config('{"staff":[{"id":"s1","name":"Subtain","role":"super","pinHash":"pbkdf2$x"},{"id":"k1","name":"Chef","role":"kitchen","pinHash":"pbkdf2$y"}]}', 'Subtain');
+select t.ok(public.activity_push('[{"id":"eeeeeeee-0000-0000-0000-000000000001","action":"add","entity":"item","name":"Iced Latte","staff":"Saud","changes":[{"f":"price","to":1500}]},
+  {"id":"eeeeeeee-0000-0000-0000-000000000002","action":"remove","entity":"staff","name":"Admin","staff":"Subtain"}]') = 2, 'activity: two entries stored');
+select t.ok(public.activity_push('[{"id":"eeeeeeee-0000-0000-0000-000000000001","action":"add","entity":"item","name":"Iced Latte","staff":"Saud"}]') = 0, 'activity: retry is not stored twice');
+select t.expect_err($q$select public.activity_push('[{"id":"eeeeeeee-0000-0000-0000-000000000003","action":"drop","entity":"item","staff":"x"}]')$q$, 'invalid activity', 'activity: unknown action refused');
+select t.expect_err($q$select public.activity_push('[{"id":"eeeeeeee-0000-0000-0000-000000000004","action":"add","entity":"item","staff":""}]')$q$, 'invalid activity', 'activity: entry without a name of who did it refused');
+reset role;
+select t.ok((select role from public.staff where id = 's1') = 'super' and (select role from public.staff where id = 'k1') = 'kitchen', 'server accepts Super admin and Kitchen staff');
+select t.ok((select staff_name || ':' || (detail->>'name') from public.audit_log where client_id = 'eeeeeeee-0000-0000-0000-000000000001') = 'Saud:Iced Latte', 'audit log says who added what');
+select t.expect_err($q$update public.audit_log set staff_name = 'x' where client_id is not null$q$, 'append-only', 'activity entries cannot be edited');
+select t.claims('33333333-3333-3333-3333-333333333333');
+set role authenticated;
+select t.expect_err($q$select public.activity_push('[]')$q$, 'forbidden', 'kitchen cannot write activity');
+reset role;
+
 -- ===================================================== kitchen
 select t.claims('33333333-3333-3333-3333-333333333333');
 set role authenticated;

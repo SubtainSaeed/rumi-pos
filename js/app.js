@@ -1,7 +1,7 @@
 // App shell: login, navigation, clock, service worker.
 import { S, isAdmin, reloadConfig, checkPin } from './ctx.js';
 import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders } from './store.js';
-import { esc, hashPin } from './util.js';
+import { esc, hashPin, ROLE_LABEL } from './util.js';
 import { $, h, toast, pinPrompt, openModal } from './ui.js';
 import { renderSell } from './sell.js';
 import { renderOrders, renderKitchen } from './orders.js';
@@ -11,6 +11,7 @@ import { renderPurchases } from './purchases.js';
 import { startSync } from './sync.js';
 import { drawOnlineBadge, showOnlineOrders } from './online.js';
 import { renderMenu, renderSettings, newPinDialog } from './admin.js';
+import { renderActivity } from './activity.js';
 
 const VIEWS = {
   sell: { label: 'Sell', icon: '🧾', render: renderSell },
@@ -20,6 +21,7 @@ const VIEWS = {
   purchases: { label: 'Purchases', icon: '🛒', render: renderPurchases },
   reports: { label: 'Reports', icon: '📊', render: renderReports },
   menu: { label: 'Menu', icon: '🍔', render: renderMenu, admin: true },
+  activity: { label: 'Activity', icon: '🕘', render: renderActivity, admin: true },
   settings: { label: 'Settings', icon: '⚙️', render: renderSettings, admin: true },
 };
 const app = document.getElementById('app');
@@ -41,7 +43,7 @@ function showLogin() {
       <img src="assets/logo-white.png" alt="RUMI Café" class="login-logo">
       <p class="login-sub">Point of Sale</p>
       <h1>Who is working?</h1>
-      <div class="staff-list">${staff.map(st => `<button class="staff-tile" data-id="${st.id}"><span class="avatar" aria-hidden="true">${esc(st.name[0] || '?').toUpperCase()}</span><span>${esc(st.name)}</span><small>${st.role === 'admin' ? 'Admin' : 'Cashier'}</small></button>`).join('')}</div>
+      <div class="staff-list">${staff.map(st => `<button class="staff-tile" data-id="${st.id}"><span class="avatar" aria-hidden="true">${esc(st.name[0] || '?').toUpperCase()}</span><span>${esc(st.name)}</span><small>${ROLE_LABEL[st.role] || 'Cashier'}</small></button>`).join('')}</div>
       ${staff.some(s => s.mustChange && s.id === 'admin') ? '<p class="hint">First time? Tap <b>Admin</b> and use PIN <b>1234</b>. You will choose a new PIN straight away.</p>' : ''}
     </div></main>`;
   app.querySelector('.staff-list').onclick = async e => {
@@ -133,7 +135,7 @@ function userMenu() {
     <button data-a="pin">🔑 Change my PIN</button>
     <button data-a="lock">🔒 Lock / switch user</button>
   </div>`);
-  const mm = openModal({ title: `${S.user.name} · ${S.user.role === 'admin' ? 'Admin' : 'Cashier'}`, body });
+  const mm = openModal({ title: `${S.user.name} · ${ROLE_LABEL[S.user.role] || 'Cashier'}`, body });
   body.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     mm.close();
