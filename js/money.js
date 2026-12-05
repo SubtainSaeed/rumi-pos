@@ -37,7 +37,8 @@ export async function drawMoneyBar(el) {
 
 onChange(k => { if (['orders', 'purchases', 'ledger', 'shifts', 'config'].includes(k)) redraw(); });
 document.addEventListener('shift', () => redraw());
-function redraw() { const el = document.getElementById('money-bar'); if (el) drawMoneyBar(el); }
+let redrawT; // several changes in a row (sale + kitchen + sync) → one recalculation
+function redraw() { clearTimeout(redrawT); redrawT = setTimeout(() => { const el = document.getElementById('money-bar'); if (el) drawMoneyBar(el); }, 250); }
 
 async function moneyMenu() {
   const { ledger } = await figures();

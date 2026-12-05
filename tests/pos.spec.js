@@ -737,3 +737,18 @@ test('money: transfer payment, Talabat day sales, deposit, payout, balances and 
   });
   expect(errors).toEqual([]);
 });
+
+test('a till that is not connected to the cloud stays responsive (no sync loop)', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  await addSimple(page, 'Kinza Cola');
+  await page.waitForTimeout(45000); // two background sync ticks (every 20 s) while not connected
+  const t = Date.now();
+  await page.evaluate(() => 1, null, { timeout: 3000 });
+  expect(Date.now() - t).toBeLessThan(1000);
+  await expect(page.locator('#grand-total')).toHaveText('OMR 0.300');
+});

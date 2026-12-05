@@ -131,10 +131,12 @@ async function pushBatch(entries) {
 
 let followUp = null;
 export function syncNow(staffName) {
+  // not connected / offline: nothing to do. Checked before `running` is set — an early return inside the run
+  // would leave `running` set forever and the follow-up below would then loop without end (page hang).
+  if (!isConfigured() || !navigator.onLine) return Promise.resolve(syncState);
   // a run is in flight: queue exactly one more so changes made meanwhile are not missed
   if (running) return followUp || (followUp = running.then(() => { followUp = null; return syncNow(staffName); }));
   running = (async () => {
-    if (!isConfigured() || !navigator.onLine) return syncState;
     try {
       await pushConfig(staffName);
       let entries = await outboxAll();
