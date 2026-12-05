@@ -1,6 +1,6 @@
 // Orders list (today / past) and the kitchen display.
 import { S, requireAdmin } from './ctx.js';
-import { fmt, esc, dayKey, fmtTime, fmtDateTime } from './util.js';
+import { fmt, esc, bizDay, fmtTime, fmtDateTime, PAY_LABEL } from './util.js';
 import { allOrders, ordersBetween, getOrder, putOrder, onChange } from './store.js';
 import { $, $$, h, openModal, toast, formDialog } from './ui.js';
 import { receiptHtml, kitchenHtml, printHtml } from './print.js';
@@ -8,7 +8,7 @@ import { recallOrder } from './sell.js';
 
 const STATUS = { paid: 'Paid', held: 'Held', void: 'Void', refunded: 'Refunded' };
 const typeText = o => o.customer?.carPlate ? `🚗 ${esc(o.customer.carPlate)}${o.status === 'held' ? ' · not paid' : ''}` : o.type === 'dine' ? `Dine-in T${esc(o.table)}` : o.type === 'delivery' ? 'Delivery' : 'Takeaway';
-let filter = { day: dayKey(), status: 'all', q: '' };
+let filter = { day: bizDay(), status: 'all', q: '' };
 
 export async function renderOrders(root) {
   root.innerHTML = `<div class="page"><div class="page-head"><h1>Orders</h1>
@@ -19,20 +19,20 @@ export async function renderOrders(root) {
       <input type="search" id="o-q" placeholder="Order no. or name" value="${esc(filter.q)}" aria-label="Search orders">
     </div></div>
     <div class="card"><div id="o-list"></div></div></div>`;
-  $('#o-day', root).onchange = e => { filter.day = e.target.value || dayKey(); draw(); };
-  $('#o-today', root).onclick = () => { filter.day = dayKey(); $('#o-day', root).value = filter.day; draw(); };
+  $('#o-day', root).onchange = e => { filter.day = e.target.value || bizDay(); draw(); };
+  $('#o-today', root).onclick = () => { filter.day = bizDay(); $('#o-day', root).value = filter.day; draw(); };
   $('#o-status', root).onchange = e => { filter.status = e.target.value; draw(); };
   $('#o-q', root).oninput = e => { filter.q = e.target.value.trim().toLowerCase(); draw(); };
   const draw = async () => {
     let list = await ordersBetween(filter.day, filter.day);
     // held orders from earlier days still matter today
-    if (filter.day === dayKey()) list = list.concat((await allOrders()).filter(o => o.status === 'held' && o.day < filter.day));
+    if (filter.day === bizDay()) list = list.concat((await allOrders()).filter(o => o.status === 'held' && o.day < filter.day));
     list = list.filter(o => (filter.status === 'all' || o.status === filter.status) &&
       (!filter.q || String(o.no) === filter.q.replace('#', '') || (o.customer?.name || '').toLowerCase().includes(filter.q)))
       .sort((a, b) => b.createdAt - a.createdAt);
     $('#o-list', root).innerHTML = list.length ? `<table class="table click"><thead><tr><th>#</th><th>Time</th><th>Type</th><th class="num">Items</th><th class="num">Total</th><th>Payment</th><th>Status</th><th>Staff</th></tr></thead><tbody>
       ${list.map(o => `<tr data-id="${o.id}"><td><b>${o.no}</b></td><td>${fmtTime(o.paidAt || o.createdAt)}</td><td>${typeText(o)}</td><td class="num">${o.lines.reduce((s, l) => s + l.qty, 0)}</td>
-        <td class="num">${fmt(o.total)}</td><td>${(o.payments || []).map(p => p.method === 'cash' ? 'Cash' : 'Card').join(' + ') || '—'}</td>
+        <td class="num">${fmt(o.total)}</td><td>${(o.payments || []).map(p => PAY_LABEL[p.method] || p.method).join(' + ') || '—'}</td>
         <td><span class="status s-${o.status}">${STATUS[o.status]}</span></td><td>${esc(o.staffName)}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No orders for this day.</p>';
   };
@@ -97,7 +97,7 @@ export async function renderKitchen(root) {
 
 async function drawKitchen() {
   const kds = $('.kds'); if (!kds) return;
-  const list = (await allOrders()).filter(o => ['paid', 'held'].includes(o.status) && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= dayKey(Date.now() - 864e5))
+  const list = (await allOrders()).filter(o => ['paid', 'held'].includes(o.status) && o.kitchenStatus && o.kitchenStatus !== 'served' && o.day >= bizDay(Date.now() - 864e5))
     .sort((a, b) => (a.paidAt || a.createdAt) - (b.paidAt || b.createdAt));
   for (const s of FLOW.slice(0, 3)) {
     const mine = list.filter(o => (o.kitchenStatus || 'new') === s);

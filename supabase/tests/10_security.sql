@@ -83,6 +83,21 @@ select t.ok((public.sync_push(jsonb_build_object('purchases', jsonb_build_array(
   'purchase recorded');
 select t.ok((public.sync_push(jsonb_build_object('purchases', jsonb_build_array('{"id":"cccccccc-0000-0000-0000-000000000002","day":"2026-12-05","headId":"nope","amount":100,"method":"bank","createdAt":1764900100000}'::jsonb))) -> 0 ->> 'result') = 'rejected:unknown head',
   'unknown purchase head rejected');
+-- ===== money: transfer payments, Talabat, deposits (0006)
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(:'order1'::jsonb || '{"id":"aaaaaaaa-0000-0000-0000-0000000000a1","day":"2026-11-01","payments":[{"method":"transfer","amount":5500}],"tendered":0,"change":0}'))) -> 0 ->> 'result') = 'ok', 'bank transfer payment accepted');
+select t.ok((public.sync_push(jsonb_build_object('orders', jsonb_build_array(:'order1'::jsonb || '{"id":"aaaaaaaa-0000-0000-0000-0000000000a2","day":"2026-11-01","payments":[{"method":"crypto","amount":5500}],"tendered":0,"change":0}'))) -> 0 ->> 'result') = 'rejected:bad payment', 'unknown payment method rejected');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000001","kind":"talabat_sale","day":"2026-11-01","amount":30000,"staffName":"Ali","createdAt":1764900000000,"status":"active"}'::jsonb))) -> 0 ->> 'result') = 'ok', 'Talabat day sales recorded');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000002","kind":"talabat_sale","day":"2026-11-01","amount":30000,"staffName":"Ali","createdAt":1764900000000,"status":"active"}'::jsonb))) -> 0 ->> 'result') = 'rejected:talabat day already entered', 'second Talabat figure for the same day refused (no double count)');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000001","kind":"talabat_sale","day":"2026-11-01","amount":1,"staffName":"Ali","createdAt":1764900000000,"status":"active"}'::jsonb))) -> 0 ->> 'result') = 'rejected:immutable', 'saved Talabat amount cannot be changed');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000001","kind":"talabat_sale","day":"2026-11-01","amount":30000,"staffName":"Ali","createdAt":1764900000000,"status":"void","voidReason":"typo","voidBy":"Admin","voidAt":1764900500000}'::jsonb))) -> 0 ->> 'result') = 'updated', 'Talabat entry voided with reason');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000003","kind":"talabat_sale","day":"2026-11-01","amount":31000,"staffName":"Ali","createdAt":1764900000000,"status":"active"}'::jsonb))) -> 0 ->> 'result') = 'ok', 'corrected Talabat figure accepted after void');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000004","kind":"talabat_settle","day":"2026-11-03","amount":25000,"fee":3000,"staffName":"Ali","createdAt":1764900000000}'::jsonb))) -> 0 ->> 'result') = 'ok', 'Talabat payout recorded');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000005","kind":"cash_out","day":"2026-11-03","amount":1000,"shiftId":"bbbbbbbb-0000-0000-0000-000000000002","staffName":"Ali","createdAt":1764900000000}'::jsonb))) -> 0 ->> 'result') = 'rejected:no reason', 'cash taken out needs a reason');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000006","kind":"deposit","day":"2026-11-03","amount":1000,"staffName":"Ali","createdAt":1764900000000}'::jsonb))) -> 0 ->> 'result') = 'rejected:no shift', 'deposit must come from a shift drawer');
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000007","kind":"deposit","day":"2026-11-03","amount":-5,"shiftId":"bbbbbbbb-0000-0000-0000-000000000002","staffName":"Ali","createdAt":1764900000000}'::jsonb))) -> 0 ->> 'result') = 'rejected:amount', 'negative amount refused');
+select public.sync_push(jsonb_build_object('shifts', jsonb_build_array('{"id":"bbbbbbbb-0000-0000-0000-000000000002","status":"open","openedAt":1764890000000,"openedBy":"Ali","float":10000}'::jsonb)));
+select t.ok((public.sync_push(jsonb_build_object('ledger', jsonb_build_array('{"id":"f0000000-0000-4000-8000-000000000008","kind":"deposit","day":"2026-11-03","amount":4000,"shiftId":"bbbbbbbb-0000-0000-0000-000000000002","staffName":"Ali","createdAt":1764900000000}'::jsonb))) -> 0 ->> 'result') = 'ok', 'cash deposit to bank recorded');
+select public.sync_push(jsonb_build_object('shifts', jsonb_build_array('{"id":"bbbbbbbb-0000-0000-0000-000000000002","status":"closed","closedAt":1764930000000,"closedBy":"Ali","counted":6000,"expected":6000}'::jsonb)));
 -- close shift: server expected = float 20.000 + cash 5.500 − drawer purchase 3.200 = 22.300
 select public.sync_push(jsonb_build_object('shifts', jsonb_build_array('{"id":"bbbbbbbb-0000-0000-0000-000000000001","status":"closed","closedAt":1764930000000,"closedBy":"Ali","counted":22000,"expected":22300}'::jsonb)));
 select t.ok((select count(*) from public.audit_log) = 0, 'cashier cannot read the audit log');
@@ -92,7 +107,8 @@ select t.expect_err($q$update public.orders set total = 0$q$, 'permission denied
 select t.ok((select count(*) from public.online_orders where status = 'pending') = 3, 'cashier sees pending QR orders');
 select t.ok((public.decide_online_order((select id from public.online_orders order by code limit 1), true, 'Ali') ->> 'status') = 'accepted', 'cashier accepts QR order');
 reset role;
-select t.ok((select expected_server from public.shifts) = 22300 and (select diff from public.shifts) = -300, 'server recomputes expected cash incl. drawer purchase');
+select t.ok((select expected_server from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000002') = 6000, 'server expected cash takes off the bank deposit');
+select t.ok((select expected_server from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000001') = 22300 and (select diff from public.shifts where id = 'bbbbbbbb-0000-0000-0000-000000000001') = -300, 'server recomputes expected cash incl. drawer purchase');
 insert into public.orders(id,no,day,status,type,lines,subtotal,discount_amt,tax,total,created_at)
   values (gen_random_uuid(),9,current_date - 30,'paid','takeaway','[]',1,0,0,1,now() - interval '30 days');
 select t.claims('22222222-2222-2222-2222-222222222222');
@@ -128,6 +144,7 @@ select t.ok((select status from public.kitchen_tickets) = 'ready', 'till re-push
 reset role;
 set role anon;
 select t.expect_err('select count(*) from public.kitchen_tickets', 'permission denied', 'anon cannot read kitchen tickets');
+select t.expect_err('select count(*) from public.ledger', 'permission denied', 'anon cannot read money moves');
 reset role;
 
 -- ===================================================== owner: MFA enforced
@@ -145,6 +162,8 @@ select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000001','oldpos
 select t.ok((public.import_orders('dddddddd-0000-0000-0000-000000000002','oldpos','x.csv','[{"day":"2025-12-02","total":900}]','Owner') ->> 'rejected')::int = 1,
   'import: row without receipt reference refused (cannot be de-duplicated)');
 select t.ok((select count(*) from public.audit_log) > 5, 'owner (MFA) reads audit log');
+select t.ok((public.dash_summary('2026-11-01','2026-11-01') ->> 'talabat_due')::bigint = 3000 and (public.dash_summary('2026-11-01','2026-11-01') ->> 'transfer_in')::bigint = 5500
+  and (public.dash_summary('2026-11-01','2026-11-01') ->> 'talabat_sales')::bigint = 31000, 'owner sees transfer, Talabat sales and Talabat still owed (31 − 25 − 3)');
 reset role;
 
 -- ===================================================== immutability & privacy

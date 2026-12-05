@@ -642,3 +642,98 @@ test('historical import: CSV + XLSX parsed, validated, de-duplicated and reconci
   expect(sent.at(-1).p_rows.find(x => x.ref === 'R-1001')).toMatchObject({ day: '2025-12-09', total: 3500, payMethod: 'cash' });
   expect(sent.at(-1).p_rows.find(x => x.ref === 'R-1003')).toMatchObject({ total: 1800, payMethod: 'card' });
 });
+
+test('money: transfer payment, Talabat day sales, deposit, payout, balances and no duplicates', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('20.000');
+  await modalButton(page, 'Open shift');
+  const bar = id => page.locator(`#${id} b`);
+  await expect(bar('mb-drawer')).toHaveText('OMR 20.000');
+  await expect(bar('mb-bank')).toHaveText('OMR 0.000');
+
+  await test.step('online bank transfer payment', async () => {
+    await addSimple(page, 'Kinza Cola');
+    await page.locator('#btn-pay').click();
+    await top(page).locator('[data-m=transfer]').click();
+    await expect(top(page).locator('#pay-go')).toHaveText('Transfer received — Complete');
+    await top(page).locator('#pay-go').dblclick(); // a double tap records one sale only
+    await expect(top(page)).toContainText('Transfer');
+    await modalButton(page, 'New order');
+    await expect(bar('mb-transfer')).toHaveText('OMR 0.300');
+    await expect(bar('mb-cash')).toHaveText('OMR 0.000');
+    await expect(bar('mb-bank')).toHaveText('OMR 0.300');
+    await expect(bar('mb-drawer')).toHaveText('OMR 20.000');
+  });
+
+  await test.step('Talabat day sales: one figure per day, replacing needs confirmation', async () => {
+    await page.locator('#mb-talabat').click();
+    await top(page).locator('input[name=amount]').fill('12.000');
+    await modalButton(page, 'Save');
+    await expect(bar('mb-talabat')).toHaveText('OMR 12.000');
+    await expect(bar('mb-due')).toHaveText('OMR 12.000');
+    await page.locator('#mb-talabat').click();
+    await top(page).locator('input[name=amount]').fill('12.000');
+    await modalButton(page, 'Save');
+    await expect(page.locator('#toast')).toContainText('already');
+    await page.locator('#mb-talabat').click();
+    await top(page).locator('input[name=amount]').fill('13.000');
+    await modalButton(page, 'Save');
+    await expect(top(page)).toContainText('Replace with OMR 13.000');
+    await modalButton(page, 'Replace');
+    await expect(bar('mb-talabat')).toHaveText('OMR 13.000');
+    await expect(bar('mb-due')).toHaveText('OMR 13.000');
+  });
+
+  await test.step('deposit cash to bank; duplicate warning; cannot deposit more than the drawer', async () => {
+    const deposit = async amt => { await page.locator('#mb-money').click(); await top(page).locator('[data-k=deposit]').click();
+      await top(page).locator('input[name=amount]').fill(amt); await modalButton(page, 'Save'); };
+    await deposit('5.000');
+    await expect(bar('mb-drawer')).toHaveText('OMR 15.000');
+    await expect(bar('mb-bank')).toHaveText('OMR 5.300');
+    await deposit('5.000');
+    await expect(top(page)).toContainText('Possible duplicate');
+    await modalButton(page, 'Cancel');
+    await expect(bar('mb-drawer')).toHaveText('OMR 15.000');
+    await deposit('50.000');
+    await expect(top(page).locator('.form-error')).toContainText('Only OMR 15.000');
+    await modalButton(page, 'Cancel');
+  });
+
+  await test.step('Talabat payout: bank up, amount owed down, cannot exceed what Talabat owes', async () => {
+    const payout = async (amt, fee) => { await page.locator('#mb-money').click(); await top(page).locator('[data-k=talabat_settle]').click();
+      await top(page).locator('input[name=amount]').fill(amt); await top(page).locator('input[name=fee]').fill(fee); await modalButton(page, 'Save'); };
+    await payout('20.000', '0');
+    await expect(top(page).locator('.form-error')).toContainText('Talabat only owes OMR 13.000');
+    await modalButton(page, 'Cancel');
+    await payout('11.000', '1.500');
+    await expect(bar('mb-due')).toHaveText('OMR 0.500');
+    await expect(bar('mb-bank')).toHaveText('OMR 16.300');
+  });
+
+  await test.step('shift and settings', async () => {
+    await page.locator('.nav [data-v=shift]').click();
+    await expect(page.locator('#shift-moved')).toHaveText('OMR 5.000');
+    await expect(page.locator('#shift-expected')).toHaveText('OMR 15.000');
+    await page.locator('.nav [data-v=settings]').click();
+    await expect(page.locator('#reset')).toHaveCount(0);
+    await expect(page.getByText('Danger zone')).toHaveCount(0);
+    await expect(page.locator('#hours-form input[name=o5]')).toHaveValue('16:00');
+    await expect(page.locator('#hours-form input[name=c5]')).toHaveValue('01:00');
+    await expect(page.locator('#hours-form input[name=o1]')).toHaveValue('12:00');
+  });
+
+  await test.step('after-midnight sales count for the previous business day', async () => {
+    const r = await page.evaluate(async () => {
+      const u = await import('/js/util.js');
+      const hours = [['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['16:00', '01:00'], ['12:00', '00:00']];
+      const cut = u.dayCutoff(hours); u.setDayCutoff(cut);
+      return { cut, late: u.bizDay(new Date(2026, 11, 5, 0, 45)), after: u.bizDay(new Date(2026, 11, 5, 3, 5)) };
+    });
+    expect(r).toEqual({ cut: 180, late: '2026-12-04', after: '2026-12-05' });
+  });
+  expect(errors).toEqual([]);
+});

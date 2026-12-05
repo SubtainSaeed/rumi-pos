@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS = {
   vatRate: 5,
   vatInclusive: true,
   vatNumber: '',
+  // Sunday..Saturday [open, close]; a close at or before the open time means after midnight
+  hours: [['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['12:00', '00:00'], ['16:00', '01:00'], ['12:00', '00:00']],
+  bankOpening: 0, bankFrom: '', // calculated bank balance starts from this amount on this day
 };
 
 export function defaultMenu() {

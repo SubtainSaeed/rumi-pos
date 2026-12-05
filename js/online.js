@@ -1,7 +1,7 @@
 // QR (online) orders: the cashier accepts or rejects; accepted orders become held POS orders that go
 // straight to the kitchen and are paid at the car with the normal Recall → Pay flow.
 import { S } from './ctx.js';
-import { fmt, esc, uid, dayKey } from './util.js';
+import { fmt, esc, uid, bizDay } from './util.js';
 import { putOrder, nextOrderNo } from './store.js';
 import { totals } from './calc.js';
 import { openModal, toast, formDialog } from './ui.js';
@@ -21,7 +21,7 @@ export function toPosOrder(q, menu, settings, user) {
   const cart = { lines, discount: null };
   const t = totals(cart, settings);
   return {
-    id: uid(), no: nextOrderNo(), day: dayKey(), createdAt: Date.now(), status: 'held', source: 'online', onlineOrderId: q.id, onlineCode: q.code,
+    id: uid(), no: nextOrderNo(), day: bizDay(), createdAt: Date.now(), status: 'held', source: 'online', onlineOrderId: q.id, onlineCode: q.code,
     type: 'takeaway', table: '', customer: { name: `${q.first_name} ${q.last_name}`, phone: q.phone, carPlate: q.car_plate, address: '' },
     lines, discount: null, subtotal: t.subtotal, discountAmt: t.discount, tax: t.tax, total: t.total,
     vatRate: settings.vatEnabled ? settings.vatRate : 0, vatInclusive: settings.vatInclusive,

@@ -31,6 +31,9 @@ export function cashPart(o) {
 export function cardPart(o) {
   return (o.payments || []).filter(p => p.method === 'card').reduce((s, p) => s + p.amount, 0);
 }
+export function transferPart(o) {
+  return (o.payments || []).filter(p => p.method === 'transfer').reduce((s, p) => s + p.amount, 0);
+}
 
 /** Summary used by Reports, Z-report and shift close. Only status 'paid' counts as sales. */
 export function summarize(orders) {
@@ -58,10 +61,41 @@ export function summarize(orders) {
     average: paid.length ? Math.round(total / paid.length) : 0,
     cash: sum(paid, cashPart),
     card: sum(paid, cardPart),
+    transfer: sum(paid, transferPart),
     refunds: sum(refunded, o => o.total), refundCount: refunded.length,
     voids: sum(voided, o => o.total), voidCount: voided.length,
     topItems: [...items.values()].sort((a, b) => b.qty - a.qty || b.sales - a.sales),
     categories: [...cats.values()].sort((a, b) => b.sales - a.sales),
     hours,
+  };
+}
+
+// ---------------- money: drawer, bank, Talabat ----------------
+// Ledger kinds: talabat_sale (day total), talabat_settle (payout received in bank + fee kept by Talabat),
+// deposit (drawer → bank), cash_out (cash taken from drawer), bank_out (money taken from bank).
+const DRAWER_OUT = ['deposit', 'cash_out'];
+const sumBy = (arr, f = x => x.amount) => arr.reduce((s, x) => s + f(x), 0);
+
+/** Cash that should be in the drawer for a shift. */
+export function drawerCash(sh, orders, purchases, ledger) {
+  const cashSales = sumBy(orders.filter(o => o.shiftId === sh.id && o.status === 'paid'), cashPart);
+  const paidOut = sumBy(purchases.filter(p => p.shiftId === sh.id && p.status === 'active' && p.method === 'cash_drawer'));
+  const moved = sumBy(ledger.filter(x => x.shiftId === sh.id && x.status === 'active' && DRAWER_OUT.includes(x.kind)));
+  return { cashSales, paidOut, moved, expected: sh.float + cashSales - paidOut - moved };
+}
+
+export function balances({ orders, purchases, ledger, shift, settings, today }) {
+  const act = ledger.filter(x => x.status === 'active'), from = settings.bankFrom || '';
+  const since = x => !from || x.day >= from;
+  const L = (kind, f, cond = () => true) => sumBy(act.filter(x => x.kind === kind && cond(x)), f);
+  const paid = orders.filter(o => o.status === 'paid'), td = paid.filter(o => o.day === today);
+  const bank = (settings.bankOpening || 0)
+    + sumBy(paid.filter(since), o => cardPart(o) + transferPart(o)) + L('deposit', undefined, since) + L('talabat_settle', undefined, since)
+    - sumBy(purchases.filter(p => p.status === 'active' && (p.method === 'bank' || p.method === 'card') && since(p))) - L('bank_out', undefined, since);
+  return {
+    today: { cash: sumBy(td, cashPart), card: sumBy(td, cardPart), transfer: sumBy(td, transferPart), talabat: L('talabat_sale', undefined, x => x.day === today) },
+    drawer: shift ? drawerCash(shift, orders, purchases, ledger).expected : null,
+    bank,
+    talabatDue: L('talabat_sale') - L('talabat_settle', x => x.amount + (x.fee || 0)),
   };
 }

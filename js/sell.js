@@ -1,11 +1,12 @@
 // Sell screen: catalogue, order ticket, modifiers, hold/recall, discount and payment.
 import { S, requireAdmin } from './ctx.js';
-import { fmt, esc, uid, dayKey, parseOMR, toOMRText, fmtTime } from './util.js';
+import { fmt, esc, uid, bizDay, parseOMR, toOMRText, fmtTime, PAY_LABEL } from './util.js';
 import { totals, lineTotal } from './calc.js';
 import { putOrder, getOrder, allOrders, nextOrderNo, onChange } from './store.js';
 import { $, $$, h, openModal, toast, confirmDialog, formDialog } from './ui.js';
 import { receiptHtml, kitchenHtml, printHtml } from './print.js';
 import { ensureShift } from './shift.js';
+import { drawMoneyBar } from './money.js';
 
 const DRAFT = 'rumi.draft';
 const blankOrder = () => ({ id: null, no: null, lines: [], type: 'takeaway', table: '', customer: { name: '', phone: '', address: '' }, discount: null, createdAt: null });
@@ -21,6 +22,7 @@ const lineKey = (itemId, mods, note) => [itemId, ...mods.map(m => m.id).sort(), 
 export function renderSell(root) {
   root.innerHTML = `<div class="sell">
     <section class="catalog">
+      <div class="money-bar" id="money-bar"></div>
       <div class="cat-top">
         <div class="search"><span aria-hidden="true">🔍</span><input id="search" type="search" placeholder="Search menu…" aria-label="Search menu" value="${esc(query)}"></div>
       </div>
@@ -32,7 +34,7 @@ export function renderSell(root) {
   </div>`;
   $('#search', root).addEventListener('input', e => { query = e.target.value; drawGrid(); });
   $('#mobile-cart', root).addEventListener('click', () => $('#ticket').classList.toggle('open'));
-  drawTabs(); drawGrid(); drawTicket();
+  drawTabs(); drawGrid(); drawTicket(); drawMoneyBar($('#money-bar', root));
 }
 
 function drawTabs() {
@@ -220,7 +222,7 @@ async function persistDraft(status) {
     ...(existing || {}),
     id: cart.id || uid(),
     no: cart.no || nextOrderNo(),
-    day: existing?.day || dayKey(),
+    day: existing?.day || bizDay(),
     createdAt: cart.createdAt || Date.now(),
     status,
     type: cart.type, table: cart.table, customer: { ...cart.customer },
@@ -230,7 +232,7 @@ async function persistDraft(status) {
     staffId: S.user.id, staffName: S.user.name, shiftId: S.shift?.id || null,
   };
   // the day/number belong to the moment the order is paid if it was held over midnight
-  if (status === 'paid' && o.day !== dayKey()) { o.day = dayKey(); o.no = nextOrderNo(); }
+  if (status === 'paid' && o.day !== bizDay()) { o.day = bizDay(); o.no = nextOrderNo(); }
   await putOrder(o);
   return o;
 }
@@ -289,7 +291,7 @@ async function startPayment() {
   const body = h(`<div class="pay">
     <div class="pay-total"><span>Amount due</span><b id="pay-due">${fmt(t.total)}</b></div>
     <div class="seg pay-modes" role="radiogroup" aria-label="Payment method">
-      <button data-m="cash" class="on">Cash</button><button data-m="card">Card</button><button data-m="split">Cash + Card</button>
+      <button data-m="cash" class="on">Cash</button><button data-m="card">Card</button><button data-m="transfer">Transfer</button><button data-m="split">Cash + Card</button>
     </div>
     <div class="pay-grid">
       <div class="pay-left">
@@ -310,11 +312,12 @@ async function startPayment() {
   const val = () => { const v = parseOMR(entry); return isNaN(v) ? 0 : v; };
   const draw = () => {
     $$('.pay-modes button', body).forEach(b => b.classList.toggle('on', b.dataset.m === mode));
-    const left = $('.pay-left', body); left.hidden = mode === 'card';
+    const noCash = mode === 'card' || mode === 'transfer';
+    const left = $('.pay-left', body); left.hidden = noCash;
     $('#entry-label', body).textContent = mode === 'split' ? 'Cash part' : 'Cash received';
     $('#entry', body).textContent = fmt(val());
     const info = $('#pay-info', body), go = $('#pay-go', body);
-    $('#pay-clear', body).hidden = mode === 'card';
+    $('#pay-clear', body).hidden = noCash;
     if (mode === 'cash') {
       const change = val() - t.total;
       info.innerHTML = `<div class="pi"><span>Received</span><b>${fmt(val())}</b></div>
@@ -323,6 +326,9 @@ async function startPayment() {
     } else if (mode === 'card') {
       info.innerHTML = `<div class="pi big"><span>Charge to card</span><b>${fmt(t.total)}</b></div><p class="muted">Run the card on the terminal, then press Complete when it is approved.</p>`;
       go.disabled = false; go.textContent = 'Card approved — Complete';
+    } else if (mode === 'transfer') {
+      info.innerHTML = `<div class="pi big"><span>Bank transfer</span><b>${fmt(t.total)}</b></div><p class="muted">Check the transfer has arrived in the café bank account, then press Complete.</p>`;
+      go.disabled = false; go.textContent = 'Transfer received — Complete';
     } else {
       const cash = Math.min(val(), t.total);
       info.innerHTML = `<div class="pi"><span>Cash</span><b>${fmt(cash)}</b></div><div class="pi big"><span>Card</span><b id="split-card">${fmt(t.total - cash)}</b></div>`;
@@ -342,13 +348,14 @@ async function startPayment() {
     }
   });
   $('#pay-clear', body).onclick = () => { entry = ''; draw(); };
-  $('#pay-go', body).onclick = async () => {
+  $('#pay-go', body).onclick = async e => {
+    if (e.currentTarget.dataset.busy) return; e.currentTarget.dataset.busy = '1'; // a double tap must not record the sale twice
     let payments, tendered = 0, change = 0;
     if (mode === 'cash') { tendered = val(); change = tendered - t.total; payments = [{ method: 'cash', amount: t.total }]; }
-    else if (mode === 'card') payments = [{ method: 'card', amount: t.total }];
+    else if (mode === 'card' || mode === 'transfer') payments = [{ method: mode, amount: t.total }];
     else { const cash = val(); payments = [{ method: 'cash', amount: cash }, { method: 'card', amount: t.total - cash }]; tendered = cash; }
     const o = await persistDraft('paid');
-    Object.assign(o, { payments, tendered: mode === 'card' ? 0 : tendered, change, paidAt: Date.now(), kitchenStatus: o.kitchenStatus || 'new', shiftId: S.shift.id });
+    Object.assign(o, { payments, tendered: mode === 'card' || mode === 'transfer' ? 0 : tendered, change, paidAt: Date.now(), kitchenStatus: o.kitchenStatus || 'new', shiftId: S.shift.id });
     await putOrder(o);
     m.close();
     cart = blankOrder(); saveDraft(); drawTicket();
@@ -361,7 +368,7 @@ function showComplete(o) {
   const body = h(`<div class="done">
     <div class="done-top">
       <div class="done-check" aria-hidden="true">✓</div>
-      <div><h3>Order #${o.no} paid</h3>${o.change ? `<p class="change-big">Change: <b>${fmt(o.change)}</b></p>` : `<p class="muted">${fmt(o.total)} · ${o.payments.map(p => p.method).join(' + ')}</p>`}</div>
+      <div><h3>Order #${o.no} paid</h3>${o.change ? `<p class="change-big">Change: <b>${fmt(o.change)}</b></p>` : `<p class="muted">${fmt(o.total)} · ${o.payments.map(p => PAY_LABEL[p.method] || p.method).join(' + ')}</p>`}</div>
     </div>
     <div class="receipt-preview">${receiptHtml(o, S.settings)}</div>
   </div>`);

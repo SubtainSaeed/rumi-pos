@@ -32,6 +32,20 @@ export function dayKey(d = new Date()) {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 }
 
+// Business day: sales after midnight until the cut-off still belong to the previous day (late closing).
+let cutoffMin = 0;
+export const setDayCutoff = m => { cutoffMin = m; };
+export const bizDay = (ts = Date.now()) => dayKey(new Date(+new Date(ts) - cutoffMin * 60000));
+
+/** Cut-off = latest after-midnight closing time + 2 h for closing work (max 6 h). hours: [[open, close]] Sun..Sat. */
+export function dayCutoff(hours) {
+  const m = t => { const [h, mm] = String(t || '0:0').split(':').map(Number); return h * 60 + (mm || 0); };
+  const late = (hours || []).filter(([o, c]) => m(c) <= m(o)).map(([, c]) => m(c));
+  return Math.min(360, Math.max(0, ...late) + 120);
+}
+
+export const PAY_LABEL = { cash: 'Cash', card: 'Card', transfer: 'Transfer' };
+
 export function fmtDateTime(ts) {
   const d = new Date(ts);
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +

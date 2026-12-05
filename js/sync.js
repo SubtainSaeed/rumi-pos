@@ -119,8 +119,8 @@ function reject(entry, reason) {
 }
 
 async function pushBatch(entries) {
-  const p = { orders: [], purchases: [], shifts: [] };
-  entries.forEach(e => p[e.kind + 's'].push(e.rec));
+  const p = { orders: [], purchases: [], shifts: [], ledger: [] };
+  entries.forEach(e => p[e.kind === 'ledger' ? 'ledger' : e.kind + 's'].push(e.rec));
   const res = await rpc('sync_push', { p });
   for (const r of res) {
     const e = entries.find(x => x.kind === r.kind && x.rec.id === r.id); if (!e) continue;
@@ -168,7 +168,7 @@ export function syncNow(staffName) {
 export function startSync() {
   syncState.last = getCloud().lastSync || 0;
   const kick = () => { clearTimeout(timer); timer = setTimeout(() => syncNow(), 3000); };
-  onChange(k => { if (['orders', 'purchases', 'shifts', 'config'].includes(k)) kick(); });
+  onChange(k => { if (['orders', 'purchases', 'shifts', 'ledger', 'config'].includes(k)) kick(); });
   addEventListener('online', kick);
   setInterval(() => syncNow(), 20000);
   kick();

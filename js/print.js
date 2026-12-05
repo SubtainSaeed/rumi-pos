@@ -1,5 +1,5 @@
 // 80 mm thermal layouts (browser print): customer receipt, kitchen ticket, Z report.
-import { fmt, esc, fmtDateTime, toOMRText } from './util.js';
+import { fmt, esc, fmtDateTime, toOMRText, PAY_LABEL } from './util.js';
 import { lineTotal, lineUnit } from './calc.js';
 
 const typeLabel = o => o.type === 'dine' ? `Dine-in · Table ${esc(o.table || '-')}` : o.type === 'delivery' ? 'Delivery' : 'Takeaway';
@@ -11,7 +11,7 @@ function customerBlock(o) {
 }
 
 export function receiptHtml(o, s) {
-  const pay = (o.payments || []).map(p => `<div class="r-row"><span>${p.method === 'cash' ? 'Cash' : 'Card'}</span><span>${fmt(p.amount)}</span></div>`).join('');
+  const pay = (o.payments || []).map(p => `<div class="r-row"><span>${PAY_LABEL[p.method] || p.method}</span><span>${fmt(p.amount)}</span></div>`).join('');
   const status = o.status === 'void' ? '<div class="r-stamp">VOID</div>' : o.status === 'refunded' ? '<div class="r-stamp">REFUNDED</div>' : '';
   return `<div class="receipt">
     <img class="r-logo" src="assets/logo-dark.png" alt="RUMI Café">
@@ -74,6 +74,7 @@ export function zReportHtml(sum, s, title, rangeText, staffName) {
     <hr>
     ${row('Cash', fmt(sum.cash))}
     ${row('Card', fmt(sum.card))}
+    ${sum.transfer ? row('Transfer', fmt(sum.transfer)) : ''}
     ${row(`Refunds (${sum.refundCount})`, fmt(sum.refunds))}
     ${row(`Voids (${sum.voidCount})`, fmt(sum.voids))}
     <hr>

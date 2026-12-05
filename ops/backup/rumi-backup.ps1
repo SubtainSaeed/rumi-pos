@@ -77,7 +77,7 @@ try {
   $h = @{ apikey = $anon; Authorization = "Bearer $access" }
 
   $tables = [ordered]@{ orders = 'id'; shifts = 'id'; purchases = 'id'; purchase_heads = 'id'; suppliers = 'id'; staff = 'id'; settings = 'key';
-    menu_categories = 'id'; menu_items = 'id'; modifier_groups = 'id'; online_orders = 'id'; import_batches = 'id'; audit_log = 'id'; backup_runs = 'id' }
+    menu_categories = 'id'; menu_items = 'id'; modifier_groups = 'id'; online_orders = 'id'; ledger = 'id'; import_batches = 'id'; audit_log = 'id'; backup_runs = 'id' }
   $parts = New-Object System.Collections.Generic.List[string]; $rows = 0; $counts = @()
   foreach ($t in $tables.Keys) {
     $chunks = New-Object System.Collections.Generic.List[string]; $from = 0; $page = 1000; $n = 0

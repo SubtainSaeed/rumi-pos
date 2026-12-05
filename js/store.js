@@ -1,6 +1,6 @@
 // Persistence: settings / staff / menu in localStorage, orders / shifts in IndexedDB.
 import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS } from './defaults.js';
-import { hashPin, dayKey } from './util.js';
+import { hashPin, bizDay } from './util.js';
 
 const LS = {
   settings: 'rumi.settings', staff: 'rumi.staff', menu: 'rumi.menu', counter: 'rumi.counter', lastBackup: 'rumi.lastBackup', heads: 'rumi.heads', suppliers: 'rumi.suppliers',
@@ -38,7 +38,7 @@ export async function ensureSeed() {
 
 /** Daily order number: resets to 1 each calendar day. */
 export function nextOrderNo() {
-  const today = dayKey();
+  const today = bizDay();
   const c = read(LS.counter, { day: today, n: 0 });
   const n = c.day === today ? c.n + 1 : 1;
   write(LS.counter, { day: today, n });
@@ -50,13 +50,14 @@ let dbp;
 function db() {
   if (!dbp) {
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('rumi-pos', 3);
+      const req = indexedDB.open('rumi-pos', 4);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('orders')) d.createObjectStore('orders', { keyPath: 'id' }).createIndex('day', 'day');
         if (!d.objectStoreNames.contains('shifts')) d.createObjectStore('shifts', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('purchases')) d.createObjectStore('purchases', { keyPath: 'id' }).createIndex('day', 'day');
         if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'key' });
+        if (!d.objectStoreNames.contains('ledger')) d.createObjectStore('ledger', { keyPath: 'id' }).createIndex('day', 'day');
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -99,6 +100,7 @@ export async function queueAll() {
   for (const sh of await allShifts()) await queue('shift', sh);
   for (const o of await allOrders()) await queue('order', o);
   for (const p of await allPurchases()) await queue('purchase', p);
+  for (const x of await allLedger()) await queue('ledger', x);
 }
 
 export const putOrder = async o => { o.updatedAt = Date.now(); await tx('orders', 'readwrite', s => s.put(o)); await queue('order', o); notify('orders'); return o; };
@@ -114,6 +116,9 @@ export const allPurchases = () => tx('purchases', 'readonly', s => s.getAll());
 export async function purchasesBetween(fromDay, toDay) {
   return tx('purchases', 'readonly', s => s.index('day').getAll(IDBKeyRange.bound(fromDay, toDay)));
 }
+// money moves: Talabat sales / payouts, bank deposits, withdrawals. Never deleted — corrected by voiding.
+export const putLedger = async x => { x.updatedAt = Date.now(); await tx('ledger', 'readwrite', s => s.put(x)); await queue('ledger', x); notify('ledger'); return x; };
+export const allLedger = () => tx('ledger', 'readonly', s => s.getAll());
 export async function openShift() {
   return (await allShifts()).find(s => s.status === 'open') || null;
 }
@@ -136,7 +141,7 @@ export async function exportBackup() {
     app: 'rumi-pos', version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(), staff: getStaff(), menu: getMenu(), counter: read(LS.counter, null),
     heads: getHeads(), suppliers: getSuppliers(),
-    orders: await allOrders(), shifts: await allShifts(), purchases: await allPurchases(),
+    orders: await allOrders(), shifts: await allShifts(), purchases: await allPurchases(), ledger: await allLedger(),
   }, null, 1);
 }
 
@@ -167,6 +172,9 @@ export function fromCloudBackup(c) {
     purchases: (T.purchases || []).map(p => ({ id: p.id, day: p.day, headId: p.head_id, supplierId: p.supplier_id, description: p.description, invoiceNo: p.invoice_no || '',
       amount: Number(p.amount), method: p.method, shiftId: p.shift_id, staffName: p.staff_name, createdAt: ms(p.created_at), status: p.status,
       voidReason: p.void_reason || undefined, voidBy: p.void_by || undefined, voidAt: ms(p.void_at) })),
+    ledger: (T.ledger || []).map(x => ({ id: x.id, kind: x.kind, day: x.day, amount: Number(x.amount), fee: Number(x.fee || 0), note: x.note || '',
+      shiftId: x.shift_id, staffName: x.staff_name, createdAt: ms(x.created_at), status: x.status,
+      voidReason: x.void_reason || undefined, voidBy: x.void_by || undefined, voidAt: ms(x.void_at) })),
   };
 }
 
@@ -183,14 +191,7 @@ export async function importBackup(text) {
   await tx('orders', 'readwrite', s => { s.clear(); data.orders.forEach(o => s.put(o)); });
   await tx('shifts', 'readwrite', s => { s.clear(); (data.shifts || []).forEach(o => s.put(o)); });
   await tx('purchases', 'readwrite', s => { s.clear(); (data.purchases || []).forEach(o => s.put(o)); });
+  await tx('ledger', 'readwrite', s => { s.clear(); (data.ledger || []).forEach(o => s.put(o)); });
   await queueAll(); // server ignores records it already has
   notify('orders');
-}
-
-export async function resetAll() {
-  Object.values(LS).forEach(k => localStorage.removeItem(k));
-  await tx('orders', 'readwrite', s => s.clear());
-  await tx('shifts', 'readwrite', s => s.clear());
-  await tx('purchases', 'readwrite', s => s.clear());
-  await tx('outbox', 'readwrite', s => s.clear());
 }

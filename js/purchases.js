@@ -1,12 +1,12 @@
 // Purchases / expenses: heads (default + custom), suppliers, invoices, cash-drawer pay-outs.
 import { S, isAdmin, requireAdmin } from './ctx.js';
-import { fmt, esc, uid, dayKey, parseOMR, fmtDateTime } from './util.js';
+import { fmt, esc, uid, bizDay, parseOMR, fmtDateTime } from './util.js';
 import { getHeads, saveHeads, getSuppliers, saveSuppliers, putPurchase, purchasesBetween, allPurchases, onChange } from './store.js';
 import { PAY_METHODS } from './defaults.js';
 import { $, openModal, toast, formDialog, confirmDialog } from './ui.js';
 import { loadShift } from './shift.js';
 
-let tab = 'list', range = { from: dayKey(), to: dayKey() };
+let tab = 'list', range = { from: bizDay(), to: bizDay() };
 const headName = id => getHeads().find(x => x.id === id)?.name || id;
 const supName = id => getSuppliers().find(x => x.id === id)?.name || '';
 
@@ -57,7 +57,7 @@ async function purchaseForm(done) {
   const heads = getHeads().filter(x => x.active).sort((a, b) => a.sort - b.sort);
   const sups = getSuppliers().filter(x => x.active);
   const v = await formDialog('New purchase', [
-    { name: 'day', label: 'Date', type: 'date', value: dayKey() },
+    { name: 'day', label: 'Date', type: 'date', value: bizDay() },
     { name: 'headId', label: 'Head', type: 'select', value: heads[0]?.id, options: heads.map(x => ({ value: x.id, label: x.name })) },
     { name: 'supplierId', label: 'Supplier', type: 'select', value: '', options: [{ value: '', label: '— none —' }, ...sups.map(x => ({ value: x.id, label: x.name })), { value: '__new', label: '+ New supplier…' }] },
     { name: 'description', label: 'What was bought', placeholder: 'e.g. 10 kg tomatoes' },

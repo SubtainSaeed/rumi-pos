@@ -253,7 +253,7 @@ td.neg { color: var(--bad); font-weight: 600; } td.pos { color: var(--warn); fon
 .report-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .report-grid .card { margin: 0; } .span2 { grid-column: 1 / -1; }
 .split-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; margin: .4rem 0; background: var(--line); }
-.split-bar .cash, .legend i.cash { background: var(--purple); } .split-bar .cardp, .legend i.cardp { background: var(--gold); }
+.split-bar .cash, .legend i.cash { background: var(--purple); } .split-bar .cardp, .legend i.cardp { background: var(--gold); } .split-bar .trp, .legend i.trp { background: #2f8f6b; }
 .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; margin-bottom: 1.2rem; font-size: .9rem; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: .35rem; vertical-align: -1px; }
 .bars { display: flex; flex-direction: column; gap: .45rem; }
@@ -350,3 +350,14 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 .mfa-qr { width: 200px; height: 200px; display: block; margin: .5rem auto; background: #fff; padding: 6px; border-radius: 8px; }
 .bar-row.exp .bt span { background: #c0563f; }
 .bar-row.exp { margin-top: -.25rem; opacity: .85; }
+
+/* money bar (Sell screen) */
+.money-bar { display: flex; flex-wrap: wrap; gap: .4rem .8rem; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
+.mb-group { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.mb-chip { display: inline-flex; flex-direction: column; line-height: 1.15; padding: .3rem .6rem; border-radius: 10px; background: var(--purple-soft); color: var(--purple); min-width: 78px; }
+.mb-chip small { font-size: .72rem; opacity: .8; } .mb-chip b { font-size: .92rem; white-space: nowrap; }
+.mb-bal .mb-chip { background: #fff; border: 1px solid var(--line); }
+.mb-chip.neg b { color: #b42318; }
+.mb-btn { border: 1px dashed var(--purple); cursor: pointer; font: inherit; text-align: left; }
+.table tr.is-void td { opacity: .5; text-decoration: line-through; }
+.table.hours td { padding: .25rem .4rem; } .table.hours input { min-height: 38px; }

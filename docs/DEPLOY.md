@@ -6,7 +6,7 @@ The current site (GitHub Pages) keeps working until step 5 passes. Rollback at a
 1. supabase.com → New project → name `rumi-pos`, region **Mumbai (ap-south-1)** (closest to Oman), **Free** plan. You type the database password (store it in your password manager).
 2. Authentication → Providers → Email: **turn OFF "Allow new users to sign up"**. Authentication → Multi-Factor: TOTP enabled.
 3. Authentication → Users → Add user (auto-confirm) ×4: owner, till, kitchen, backup e-mails with strong passwords.
-4. SQL Editor → run, in order: `supabase/migrations/0001_core.sql`, `0002_rpc.sql`, `0003_seed.sql`, `0004_kitchen.sql`, `0005_import_guard.sql`, then `supabase/setup/link-users.sql` (edit the e-mails first).
+4. SQL Editor → run, in order: `supabase/migrations/0001_core.sql`, `0002_rpc.sql`, `0003_seed.sql`, `0004_kitchen.sql`, `0005_import_guard.sql`, `0006_money.sql`, then `supabase/setup/link-users.sql` (edit the e-mails first).
 5. Project Settings → API: copy **Project URL** and **anon public** key (never the service_role key).
 
 ## 2. Connect the apps — Claude can do this once you share the URL + anon key (both are public by design)

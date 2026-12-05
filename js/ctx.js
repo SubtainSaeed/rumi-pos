@@ -1,6 +1,6 @@
 // Shared runtime state + permission helpers.
 import { getSettings, getMenu, getStaff, saveStaff } from './store.js';
-import { hashPin, verifyPinHash, isLegacyHash } from './util.js';
+import { hashPin, verifyPinHash, isLegacyHash, setDayCutoff, dayCutoff } from './util.js';
 import { pinPrompt, toast } from './ui.js';
 
 export const S = {
@@ -14,7 +14,9 @@ export const S = {
 export function reloadConfig() {
   S.settings = getSettings();
   S.menu = getMenu();
+  setDayCutoff(dayCutoff(S.settings.hours));
 }
+setDayCutoff(dayCutoff(S.settings.hours));
 
 export const isAdmin = () => S.user?.role === 'admin';
 

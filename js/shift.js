@@ -1,8 +1,8 @@
 // Shifts: open with a cash float, close with counted cash → expected vs counted.
 import { S } from './ctx.js';
 import { fmt, esc, uid, parseOMR, fmtDateTime, downloadFile, dayKey } from './util.js';
-import { putShift, allShifts, openShift, allOrders, allPurchases, exportBackup } from './store.js';
-import { summarize, cashPart } from './calc.js';
+import { putShift, allShifts, openShift, allOrders, allPurchases, allLedger, exportBackup } from './store.js';
+import { summarize, drawerCash } from './calc.js';
 import { $, h, formDialog, toast, openModal, confirmDialog } from './ui.js';
 import { zReportHtml, printHtml } from './print.js';
 
@@ -26,11 +26,8 @@ export async function openShiftDialog() {
 }
 
 async function shiftFigures(sh) {
-  const orders = (await allOrders()).filter(o => o.shiftId === sh.id);
-  const sum = summarize(orders);
-  const cashSales = orders.filter(o => o.status === 'paid').reduce((s, o) => s + cashPart(o), 0);
-  const paidOut = (await allPurchases()).filter(p => p.shiftId === sh.id && p.status === 'active' && p.method === 'cash_drawer').reduce((s, p) => s + p.amount, 0);
-  return { orders, sum, expected: sh.float + cashSales - paidOut, cashSales, paidOut };
+  const all = await allOrders(), orders = all.filter(o => o.shiftId === sh.id);
+  return { orders, sum: summarize(orders), ...drawerCash(sh, orders, await allPurchases(), await allLedger()) };
 }
 
 export async function renderShift(root) {
@@ -46,7 +43,9 @@ export async function renderShift(root) {
         <div class="kpi"><span>Opening float</span><b>${fmt(S.shift.float)}</b></div>
         <div class="kpi"><span>Cash sales</span><b>${fmt(f.cashSales)}</b></div>
         <div class="kpi"><span>Paid out (purchases)</span><b id="shift-paidout">${fmt(f.paidOut)}</b></div>
+        <div class="kpi"><span>Deposited / taken out</span><b id="shift-moved">${fmt(f.moved)}</b></div>
         <div class="kpi"><span>Card sales</span><b>${fmt(f.sum.card)}</b></div>
+        <div class="kpi"><span>Transfer sales</span><b>${fmt(f.sum.transfer)}</b></div>
         <div class="kpi accent"><span>Expected cash in drawer</span><b id="shift-expected">${fmt(f.expected)}</b></div>
         <div class="kpi"><span>Orders</span><b>${f.sum.orders}</b></div>
         <div class="kpi"><span>Net sales</span><b>${fmt(f.sum.total)}</b></div>
@@ -76,6 +75,7 @@ function printShift(sh, sum) {
   const extra = `<div class="receipt"><hr>
     <div class="r-row"><span>Opening float</span><span>${fmt(sh.float)}</span></div>
     <div class="r-row"><span>Paid out (purchases)</span><span>${fmt(sh.paidOut || 0)}</span></div>
+    ${sh.moved ? `<div class="r-row"><span>Deposited / taken out</span><span>${fmt(sh.moved)}</span></div>` : ''}
     <div class="r-row"><span>Expected cash</span><span>${fmt(sh.expected)}</span></div>
     <div class="r-row"><span>Counted cash</span><span>${fmt(sh.counted)}</span></div>
     <div class="r-row r-total"><span>DIFFERENCE</span><span>${sh.diff > 0 ? '+' : ''}${fmt(sh.diff)}</span></div></div>`;
@@ -91,7 +91,7 @@ async function closeShift(root) {
   ], 'Close shift', v => (v.counted === '' || isNaN(parseOMR(v.counted))) ? 'Enter the counted cash, e.g. 45.300' : null);
   if (!v) return;
   const counted = parseOMR(v.counted);
-  const sh = Object.assign(S.shift, { status: 'closed', closedAt: Date.now(), closedBy: S.user.name, counted, expected: f.expected, paidOut: f.paidOut, diff: counted - f.expected, summary: f.sum });
+  const sh = Object.assign(S.shift, { status: 'closed', closedAt: Date.now(), closedBy: S.user.name, counted, expected: f.expected, paidOut: f.paidOut, moved: f.moved, diff: counted - f.expected, summary: f.sum });
   await putShift(sh);
   S.shift = null;
   const body = h(`<div class="kpis">

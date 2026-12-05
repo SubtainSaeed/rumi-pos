@@ -1,7 +1,7 @@
 // Admin: menu manager and settings (café info, VAT, staff, backup, reset).
-import { S, reloadConfig, requireAdmin } from './ctx.js';
-import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, fmtDateTime } from './util.js';
-import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, resetAll, lastBackupAt, isStorageProtected } from './store.js';
+import { S, reloadConfig } from './ctx.js';
+import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, bizDay, fmtDateTime } from './util.js';
+import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
 import { connect, disconnect, syncNow, syncState, isConfigured, rejectedList, onSync } from './sync.js';
 import { getCloud } from './store.js';
@@ -143,6 +143,7 @@ async function groupForm(g, save) {
 }
 
 // ---------------- settings ----------------
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export function renderSettings(root) {
   const s = S.settings, staff = getStaff();
   root.innerHTML = `<div class="page"><h1>Settings</h1>
@@ -160,6 +161,16 @@ export function renderSettings(root) {
       ${fieldHtml({ name: 'vatInclusive', label: 'Menu prices include VAT', type: 'checkbox', value: s.vatInclusive })}
       <p class="muted small">Included: the menu price stays the same and the VAT part is shown on the receipt. Not included: VAT is added on top.</p>
       <button class="btn primary">Save VAT</button></form>
+    <form class="card form" id="hours-form"><h2>Opening hours</h2>
+      <table class="table hours"><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td>
+        <td><input type="time" name="o${i}" value="${esc(s.hours[i][0])}" aria-label="${d} opens"></td><td>–</td>
+        <td><input type="time" name="c${i}" value="${esc(s.hours[i][1])}" aria-label="${d} closes"></td></tr>`).join('')}</tbody></table>
+      <p class="muted small">A closing time earlier than the opening time means after midnight. Sales until 2 hours after the latest closing count for the day the shift started.</p>
+      <button class="btn primary">Save hours</button></form>
+    <form class="card form" id="bank-form"><h2>Bank balance</h2>
+      <div class="row2">${fieldHtml({ name: 'bankOpening', label: 'Bank balance (OMR)', value: toOMRText(s.bankOpening || 0), inputmode: 'decimal' })}${fieldHtml({ name: 'bankFrom', label: 'On date', type: 'date', value: s.bankFrom || bizDay() })}</div>
+      <p class="muted small">From this day on, card and transfer sales, cash deposits and Talabat payouts are added; bank-paid purchases and bank withdrawals are taken off.</p>
+      <button class="btn primary">Save bank balance</button></form>
     <div class="card"><h2>Staff &amp; PINs</h2>
       <table class="table"><thead><tr><th>Name</th><th>Role</th><th></th></tr></thead><tbody id="staff-rows">
         ${staff.map(st => `<tr data-id="${st.id}"><td><b>${esc(st.name)}</b>${st.id === S.user.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${st.role === 'admin' ? 'Admin' : st.role === 'kitchen' ? 'Kitchen' : 'Cashier'}</td>
@@ -174,10 +185,7 @@ export function renderSettings(root) {
       <p class="muted">All data lives on this device. Download a backup every day and keep it safe (e.g. on Google Drive).</p>
       <p id="bk-status" class="small"></p>
       <div class="btn-row"><button class="btn primary" id="bk-export">Download backup</button>
-      <label class="btn ghost">Restore backup…<input type="file" id="bk-import" accept="application/json,.json" hidden></label></div>
-      <hr><h3 class="danger-text">Danger zone</h3>
-      <p class="muted">Deletes every order, shift, menu change and staff account on this device.</p>
-      <button class="btn danger" id="reset">Reset all data…</button></div>
+      <label class="btn ghost">Restore backup…<input type="file" id="bk-import" accept="application/json,.json" hidden></label></div></div>
     </div></div>`;
 
   $('#cafe-form', root).onsubmit = e => {
@@ -190,6 +198,16 @@ export function renderSettings(root) {
     if (!(rate >= 0 && rate <= 100)) { toast('VAT rate must be 0–100', 'err'); return; }
     S.settings = { ...S.settings, vatEnabled: f.vatEnabled.checked, vatRate: rate, vatInclusive: f.vatInclusive.checked, vatNumber: f.vatNumber.value.trim() };
     saveSettings(S.settings); toast('VAT settings saved');
+  };
+  $('#hours-form', root).onsubmit = e => {
+    e.preventDefault(); const f = e.target.elements;
+    const hours = DAYS.map((_, i) => [f['o' + i].value || '12:00', f['c' + i].value || '00:00']);
+    S.settings = { ...S.settings, hours }; saveSettings(S.settings); reloadConfig(); toast('Opening hours saved');
+  };
+  $('#bank-form', root).onsubmit = e => {
+    e.preventDefault(); const f = e.target.elements, a = parseOMR(f.bankOpening.value);
+    if (isNaN(a)) { toast('Enter an amount like 250.000', 'err'); return; }
+    S.settings = { ...S.settings, bankOpening: a, bankFrom: f.bankFrom.value || bizDay() }; saveSettings(S.settings); toast('Bank balance saved');
   };
   $('#staff-add', root).onclick = () => staffForm(null, () => renderSettings(root));
   $('#staff-rows', root).onclick = async e => {
@@ -241,12 +259,6 @@ export function renderSettings(root) {
     if (!(await confirmDialog('Restore backup?', `Replace ALL data on this device with “${file.name}”?`, 'Restore', true))) return;
     try { await importBackup(await file.text()); toast('Backup restored'); setTimeout(() => location.reload(), 800); }
     catch (err) { toast(err.message || 'Could not read that file', 'err'); }
-  };
-  $('#reset', root).onclick = async () => {
-    if (!(await requireAdmin('Reset needs an admin PIN'))) return;
-    const v = await formDialog('Reset all data', [{ name: 'word', label: 'Type RESET to confirm', required: true }], 'Delete everything', v => v.word !== 'RESET' ? 'Type RESET in capitals' : null);
-    if (!v) return;
-    await resetAll(); localStorage.removeItem('rumi.draft'); sessionStorage.clear(); location.reload();
   };
 }
 
