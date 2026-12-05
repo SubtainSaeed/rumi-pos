@@ -62,7 +62,9 @@ function drawGrid() {
     const t = e.target.closest('.tile'); if (!t) return;
     const item = S.menu.items.find(i => i.id === t.dataset.id);
     if (item.soldOut) { toast(`${item.name} is sold out`, 'err'); return; }
-    if (item.modGroups?.length) modifierDialog(item); else addLine(item, [], '', 1);
+    // one tap adds the item; the options window opens only when a choice is required (optional extras: tap the line)
+    const required = (item.modGroups || []).some(id => S.menu.modGroups.find(g => g.id === id)?.min > 0);
+    if (required) modifierDialog(item); else addLine(item, [], '', 1);
   };
 }
 

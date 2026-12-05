@@ -1,5 +1,5 @@
 // Persistence: settings / staff / menu in localStorage, orders / shifts in IndexedDB.
-import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS } from './defaults.js';
+import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS, OLD_KINZA_IDS, KINZA_ITEM, MEAL_OPTIONS } from './defaults.js';
 import { hashPin, bizDay, uid } from './util.js';
 import { diffList, diffObject } from './audit.js';
 
@@ -48,8 +48,29 @@ export const saveStaffQuiet = s => writeCfg('staff', s); // silent hash upgrade 
 export const activityBetween = (from, to) => tx('activity', 'readonly', s => s.index('at').getAll(IDBKeyRange.bound(from, to)));
 export const allActivity = () => tx('activity', 'readonly', s => s.getAll());
 
+/** One-time update of a menu saved before 2026-12-06: the five 0.300 Kinza items become one, burgers lose the
+ *  required sauce choice and the meal upgrade becomes a single option. Items the café changed are left alone. */
+export function simplifyMenu(m) {
+  const old = m.items.filter(i => OLD_KINZA_IDS.includes(i.id) && i.price === 300);
+  let items = m.items.filter(i => !old.includes(i));
+  if (old.length && !items.some(i => i.id === KINZA_ITEM.id)) {
+    const at = m.items.indexOf(old[0]);
+    items.splice(Math.min(at, items.length), 0, { ...KINZA_ITEM, catId: old[0].catId });
+  }
+  items = items.map(i => ({ ...i, modGroups: (i.modGroups || []).filter(g => g !== 'sauce') }));
+  const modGroups = m.modGroups.filter(g => g.id !== 'sauce' || items.some(i => i.modGroups.includes('sauce')))
+    .map(g => g.id === 'meal' && g.options.every(o => /^Meal with Kinza/.test(o.name)) ? { ...g, hint: 'Adds fries + a Kinza', options: MEAL_OPTIONS.map(o => ({ ...o })) } : g);
+  return { ...m, items, modGroups };
+}
+const MENU_FIX = 'rumi.menuFix1';
 export async function ensureSeed() {
-  if (!localStorage.getItem(LS.menu)) saveMenu(defaultMenu());
+  if (!localStorage.getItem(LS.menu)) { saveMenu(defaultMenu()); localStorage.setItem(MENU_FIX, '1'); }
+  if (!localStorage.getItem(MENU_FIX)) {
+    const before = getMenu(), after = simplifyMenu(before);
+    writeCfg('menu', after); localStorage.setItem(MENU_FIX, '1');
+    const changes = [...diffList('item', before.items, after.items), ...diffList('modifier group', before.modGroups, after.modGroups)];
+    for (const e of changes) await addActivity({ ...e, staff: 'System update', staffId: 'system' });
+  }
   if (getStaff().length === 0) {
     const { pin, ...rest } = DEFAULT_ADMIN;
     saveStaff([{ ...rest, pinHash: await hashPin(pin) }]);

@@ -1,7 +1,7 @@
 // Activity log: who added, changed or removed what, and when.
 // Menu / staff / settings changes come from the activity store (js/audit.js diffs); money events
 // (purchases, Talabat, deposits, voids, refunds, discounts, shifts) come from the records themselves.
-import { fmt, esc, fmtDateTime, dayKey, bizDay, ROLE_LABEL } from './util.js';
+import { fmt, esc, fmtDateTime, dayKey, ROLE_LABEL } from './util.js';
 import { S } from './ctx.js';
 import { activityBetween, allOrders, allPurchases, allLedger, allShifts, onChange } from './store.js';
 import { $ } from './ui.js';
@@ -60,11 +60,12 @@ async function rows(from, to) {
   return out.sort((a, b) => b.at - a.at);
 }
 
-let f = { from: '', to: '', who: '', group: '' }, redraw = null;
+let f = { from: '', to: '', who: '', group: '', picked: false }, redraw = null;
 onChange(k => { if (redraw && ['activity', 'orders', 'purchases', 'ledger', 'shifts', 'config'].includes(k)) redraw(); });
 
 export function renderActivity(root) {
-  if (!f.to) { f.to = bizDay(); f.from = dayKey(new Date(Date.now() - 6 * 864e5)); }
+  // calendar days (the filter compares real times): the last 7 days unless dates were picked
+  if (!f.picked) { f.to = dayKey(); f.from = dayKey(new Date(Date.now() - 6 * 864e5)); }
   root.innerHTML = `<div class="page"><div class="page-head"><h1>Activity</h1>
     <div class="filters">
       <input type="date" id="a-from" value="${f.from}" aria-label="From"> – <input type="date" id="a-to" value="${f.to}" aria-label="To">
@@ -74,8 +75,8 @@ export function renderActivity(root) {
     </div></div>
     <div class="card"><div id="a-list"></div>
     <p class="muted small">Who added, changed or removed what. Kept on this device and, when connected, in the cloud log, where nobody can edit or delete it.</p></div></div>`;
-  $('#a-from', root).onchange = e => { f.from = e.target.value || f.from; draw(); };
-  $('#a-to', root).onchange = e => { f.to = e.target.value || f.to; draw(); };
+  $('#a-from', root).onchange = e => { f.from = e.target.value || f.from; f.picked = true; draw(); };
+  $('#a-to', root).onchange = e => { f.to = e.target.value || f.to; f.picked = true; draw(); };
   $('#a-who', root).onchange = e => { f.who = e.target.value; draw(); };
   $('#a-group', root).onchange = e => { f.group = e.target.value; draw(); };
   let pending = null;

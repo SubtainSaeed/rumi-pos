@@ -14,8 +14,8 @@ const RUMI_CONFIG = {
   address: { en: "Mawaleh South Marina, Yaqoot Building, Seeb, Muscat", ar: "الموالح الجنوبية، مارينا، بناية ياقوت، السيب، مسقط" },
   heroImage: "assets/images/hero-feature.webp",
   notes: {
-    en: ["Choose your sauce: Rumi Signature (mild), Spicy Chipotle, Cheese, Mushroom.", "Make any burger a meal for +OMR 0.500 (drink + fries)."],
-    ar: ["اختر الصوص: رومي الخاص (خفيف)، تشيبوتلي حار، جبن، مشروم.", "حوّل أي برجر إلى وجبة بـ ٠٫٥٠٠ ر.ع إضافية (مشروب + بطاطس)."]
+    en: ["Sauce on request: Rumi Signature (mild), Spicy Chipotle, Cheese, Mushroom — add it in the note.", "Make any burger a meal for +OMR 0.500 (drink + fries)."],
+    ar: ["الصوص حسب الطلب: رومي الخاص (خفيف)، تشيبوتلي حار، جبن، مشروم — اكتبه في الملاحظة.", "حوّل أي برجر إلى وجبة بـ ٠٫٥٠٠ ر.ع إضافية (مشروب + بطاطس)."]
   }
 };
 
@@ -34,8 +34,8 @@ const KINZA = [["Kinza Cola", "كينزا كولا"], ["Kinza Cola Zero", "كي�
 
 /* Option ids match the POS (js/defaults.js) so the server can price them. */
 const RUMI_MODS = [
-  { id: "meal", name: "Make it a meal", nameAr: "اجعلها وجبة", hint: "Adds fries + a drink", hintAr: "تضيف بطاطس ومشروب", min: 0, max: 1,
-    options: KINZA.map(function (k, i) { return { id: "meal-" + i, name: "Meal with " + k[0], nameAr: "وجبة مع " + k[1], price: 500 }; }) },
+  { id: "meal", name: "Make it a meal", nameAr: "اجعلها وجبة", hint: "Adds fries + a Kinza", hintAr: "تضيف بطاطس وكينزا", min: 0, max: 1,
+    options: [{ id: "meal-0", name: "Make it a meal (fries + Kinza)", nameAr: "اجعلها وجبة (بطاطس + كينزا)", price: 500 }] },
   { id: "sauce", name: "Choose your sauce", nameAr: "اختر الصوص", min: 1, max: 1,
     options: [
       { id: "sauce-sig", name: "Rumi Signature (mild)", nameAr: "صوص رومي الخاص (خفيف)", price: 0 },
@@ -44,7 +44,7 @@ const RUMI_MODS = [
       { id: "sauce-mush", name: "Mushroom", nameAr: "مشروم", price: 0 }] }
 ];
 
-var B = ["meal", "sauce"], EMB = "assets/images/emblem.webp", DRINK = "assets/images/drink.webp";
+var B = ["meal"], EMB = "assets/images/emblem.webp", DRINK = "assets/images/drink.webp";
 var RUMI_ITEMS = [
   { id: "rumi-classic", category: "beef", name: "Rumi Classic", nameAr: "رومي كلاسيك", price: 1800, modGroups: B,
     desc: "Single Angus smashed beef patty with crispy edges and melted cheddar, topped with house signature sauce on a toasted royal bun.",
@@ -97,6 +97,6 @@ var RUMI_ITEMS = [
     desc: "Crinkle fries, 3 cheese-ball bites and chicken strips with extra-spicy dip.",
     descAr: "بطاطس مموجة، ٣ كرات جبن وستربس دجاج مع صوص حار جداً.", img: EMB },
   { id: "water", category: "drinks", name: "Water", nameAr: "ماء", price: 100, desc: "Chilled still water.", descAr: "ماء بارد.", img: DRINK }
-].concat(KINZA.map(function (k) {
-  return { id: k[0].toLowerCase().replace(/ /g, "-"), category: "drinks", name: k[0], nameAr: k[1], price: 300, desc: "Can.", descAr: "علبة.", img: DRINK };
-}));
+].concat([{ id: "kinza", category: "drinks", name: "Kinza (any flavour)", nameAr: "كينزا (أي نكهة)", price: 300,
+  desc: "Can. Flavours: " + KINZA.map(function (k) { return k[0].replace("Kinza ", ""); }).join(", ") + " — add yours in the note.",
+  descAr: "علبة. النكهات: " + KINZA.map(function (k) { return k[1].replace("كينزا ", ""); }).join("، ") + " — اكتب نكهتك في الملاحظة.", img: DRINK }]);

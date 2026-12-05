@@ -39,12 +39,12 @@ test('a full day at RUMI Café', async ({ page }) => {
   });
 
   await test.step('2× Last Dance + 1× Kinza = OMR 5.500, cash 10 → change 4.500', async () => {
+    await addSimple(page, 'Last Dance'); // one tap, no options window
+    await expect(page.locator('.modal-back')).toHaveCount(0);
     await addSimple(page, 'Last Dance');
-    await expect(top(page)).toContainText('Choose your sauce');
-    await top(page).locator('.step[data-d="1"]').click();
-    await expect(top(page).locator('.modal-foot .primary')).toHaveText('Add · OMR 5.200');
-    await top(page).locator('.modal-foot .primary').click();
-    await addSimple(page, 'Kinza Cola');
+    await expect(page.locator('.line').first()).toContainText('Last Dance');
+    await expect(page.locator('#grand-total')).toHaveText('OMR 5.200');
+    await addSimple(page, 'Kinza (any flavour)');
     await expect(page.locator('#grand-total')).toHaveText('OMR 5.500');
     await page.locator('#grid').evaluate(el => el.scrollTo(0, 0));
     await page.waitForTimeout(2800); // let the "added" toast fade
@@ -62,15 +62,14 @@ test('a full day at RUMI Café', async ({ page }) => {
     await modalButton(page, 'New order');
   });
 
-  await test.step('burger with meal, sauce and note; quick cash 5 → change 2.700; receipt layout', async () => {
+  await test.step('burger, then tap the line to make it a meal and add a note; quick cash 5 → change 2.700; receipt layout', async () => {
     await addSimple(page, 'Rumi Classic');
-    await top(page).locator('.chip', { hasText: 'Meal with Kinza Citrus' }).click();
-    await top(page).locator('.chip', { hasText: 'Spicy Chipotle' }).click();
+    await page.locator('.line .line-main').first().click();
+    await top(page).locator('.chip', { hasText: 'Make it a meal (fries + Kinza)' }).click();
     await top(page).locator('#mod-note').fill('no onions');
     await top(page).locator('.modal-foot .primary').click();
     const line = page.locator('.line').first();
-    await expect(line).toContainText('Meal with Kinza Citrus');
-    await expect(line).toContainText('Spicy Chipotle');
+    await expect(line).toContainText('Make it a meal (fries + Kinza)');
     await expect(line).toContainText('no onions');
     await expect(page.locator('#grand-total')).toHaveText('OMR 2.300');
     await page.locator('.seg [data-type=dine]').click();
@@ -82,8 +81,8 @@ test('a full day at RUMI Café', async ({ page }) => {
     await expect(top(page).locator('#change-due')).toHaveText('OMR 2.700');
     await top(page).locator('#pay-go').click();
     const r = top(page).locator('.receipt');
-    for (const text of ['Order #2', 'Dine-in · Table 4', '1 × Rumi Classic','Spicy Chipotle', 'Note: no onions',
-      'Meal with Kinza Citrus (+0.500)', 'TOTAL', 'OMR 2.300', 'Cash tendered', 'OMR 5.000', 'Change', 'OMR 2.700', 'Mawaleh South Marina, Yaqoot Building, Seeb, Muscat', '98183175', '@rumi_cafee']) {
+    for (const text of ['Order #2', 'Dine-in · Table 4', '1 × Rumi Classic', 'Note: no onions',
+      'Make it a meal (fries + Kinza) (+0.500)', 'TOTAL', 'OMR 2.300', 'Cash tendered', 'OMR 5.000', 'Change', 'OMR 2.700', 'Mawaleh South Marina, Yaqoot Building, Seeb, Muscat', '98183175', '@rumi_cafee']) {
       await expect(r).toContainText(text);
     }
     await expect(r.locator('.r-qr')).toHaveAttribute('src', /review-qr\.svg/);
@@ -371,14 +370,14 @@ test('cloud sync: offline queue, retry, idempotent push, bad record isolated', a
   expect(server.orders.size).toBe(before);
 });
 
-test('QR menu: Arabic default, English toggle, sauce required, order placed and accepted', async ({ page }) => {
+test('QR menu: Arabic default, English toggle, meal option, order placed and accepted', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let placed = null, status = 'pending';
   await page.route('**/menu/js/config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'var RUMI_CLOUD = { url: "https://demo.supabase.co", anonKey: "anon" };' }));
   await page.route('https://demo.supabase.co/**', async r => {
     const u = r.request().url();
     if (u.includes('/public_menu')) return r.fulfill({ json: [
-      { id: 'rumi-classic', name_en: 'Rumi Classic', name_ar: '', price: 1900, sold_out: false, mod_groups: ['meal', 'sauce'] },
+      { id: 'rumi-classic', name_en: 'Rumi Classic', name_ar: '', price: 1900, sold_out: false, mod_groups: ['meal'] },
       { id: 'water', name_en: 'Water', name_ar: '', price: 100, sold_out: true, mod_groups: [] }] });
     if (u.includes('/public_modifiers')) return r.fulfill({ json: [] });
     if (u.endsWith('/rpc/place_online_order')) { placed = r.request().postDataJSON().p; return r.fulfill({ json: { id: '11111111-1111-4111-8111-111111111111', code: 42, total: 2400 } }); }
@@ -397,10 +396,7 @@ test('QR menu: Arabic default, English toggle, sauce required, order placed and 
   await expect(page.locator('#menuGrid')).toContainText('Rumi Classic');
 
   await page.locator('#menuGrid .card', { hasText: 'Rumi Classic' }).locator('.add-btn').click();
-  await page.locator('#modalAdd').click();
-  await expect(page.locator('#toast')).toContainText('Please choose');
-  await page.locator('.mod-opt', { hasText: 'Spicy Chipotle' }).click();
-  await page.locator('.mod-opt', { hasText: 'Meal with Kinza Cola Zero' }).click();
+  await page.locator('.mod-opt', { hasText: 'Make it a meal (fries + Kinza)' }).click();
   await expect(page.locator('#modalPrice')).toHaveText('OMR 2.400');
   await page.locator('#modalAdd').click();
   await expect(page.locator('#fabCount')).toHaveText('1');
@@ -421,7 +417,7 @@ test('QR menu: Arabic default, English toggle, sauce required, order placed and 
   await expect(page.locator('#stCode')).toHaveText('42');
   await expect(page.locator('#stTitle')).toHaveText('Order received');
   expect(placed).toMatchObject({ firstName: 'Ahmed', lastName: 'Al Balushi', phone: '91234567', carPlate: '12345 AB', consent: true, lang: 'en',
-    lines: [{ itemId: 'rumi-classic', qty: 1, mods: ['meal-1', 'sauce-chip'] }] });
+    lines: [{ itemId: 'rumi-classic', qty: 1, mods: ['meal-0'] }] });
   status = 'accepted';
   await expect(page.locator('#stTitle')).toHaveText('Order accepted', { timeout: 8000 });
 });
@@ -656,7 +652,7 @@ test('money: transfer payment, Talabat day sales, deposit, payout, balances and 
   await expect(bar('mb-bank')).toHaveText('OMR 0.000');
 
   await test.step('online bank transfer payment', async () => {
-    await addSimple(page, 'Kinza Cola');
+    await addSimple(page, 'Kinza (any flavour)');
     await page.locator('#btn-pay').click();
     await top(page).locator('[data-m=transfer]').click();
     await expect(top(page).locator('#pay-go')).toHaveText('Transfer received — Complete');
@@ -750,7 +746,7 @@ test('a till that is not connected to the cloud stays responsive (no sync loop)'
   await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
   await top(page).locator('input[name=float]').fill('20.000');
   await modalButton(page, 'Open shift');
-  await addSimple(page, 'Kinza Cola');
+  await addSimple(page, 'Kinza (any flavour)');
   await page.waitForTimeout(45000); // two background sync ticks (every 20 s) while not connected
   const t = Date.now();
   await page.evaluate(() => 1, null, { timeout: 3000 });
@@ -845,4 +841,31 @@ test('staff: super admin manages admins, and every change shows who did it in Ac
     expect(queued).toBe(7); // 3 staff added, 1 removed, item added/changed/removed — waiting for the cloud log
   });
   expect(errors).toEqual([]);
+});
+
+test('one-time menu update on an existing till: one Kinza item, burgers without the sauce step, logged in Activity', async ({ page }) => {
+  await page.goto('/');
+  // a till set up before the update: old menu saved, update not yet run
+  await page.evaluate(() => {
+    const K = ['Kinza Cola', 'Kinza Cola Zero', 'Kinza Lemon Zero', 'Kinza Blackcurrant', 'Kinza Citrus'];
+    const m = JSON.parse(localStorage.getItem('rumi.menu'));
+    m.modGroups = [{ id: 'meal', name: 'Make it a meal', min: 0, max: 1, options: K.map((k, i) => ({ id: 'meal-' + i, name: 'Meal with ' + k, price: 500 })) },
+      { id: 'sauce', name: 'Choose your sauce', min: 1, max: 1, options: [{ id: 'sauce-sig', name: 'Rumi Signature (mild)', price: 0 }] }];
+    m.items = m.items.filter(i => i.id !== 'kinza').map(i => i.catId === 'beef' ? { ...i, modGroups: ['meal', 'sauce'] } : i)
+      .concat(K.map(k => ({ id: k.toLowerCase().replace(/ /g, '-'), catId: 'drinks', name: k, price: k === 'Kinza Citrus' ? 350 : 300, desc: '', modGroups: [], soldOut: false })));
+    localStorage.setItem('rumi.menu', JSON.stringify(m)); localStorage.removeItem('rumi.menuFix1');
+  });
+  await page.reload();
+  const m = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')));
+  const drinks = m.items.filter(i => i.catId === 'drinks').map(i => `${i.name} ${i.price}`);
+  expect(drinks).toEqual(['Water 100', 'Kinza (any flavour) 300', 'Kinza Citrus 350']); // a flavour the café re-priced is kept
+  expect(m.items.filter(i => i.catId === 'beef').every(i => i.modGroups.join() === 'meal')).toBe(true);
+  expect(m.modGroups.map(g => g.id)).toEqual(['meal']);
+  expect(m.modGroups[0].options.map(o => o.name)).toEqual(['Make it a meal (fries + Kinza)']);
+  await page.reload(); // runs only once
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')).items.length)).toBe(m.items.length);
+  const log = await page.evaluate(async () => (await (await import('/js/store.js')).allActivity()).map(a => `${a.staff}|${a.action}|${a.name}`));
+  expect(log).toContain('System update|add|Kinza (any flavour)');
+  expect(log).toContain('System update|remove|Kinza Cola');
+  expect(log).toContain('System update|remove|Choose your sauce');
 });

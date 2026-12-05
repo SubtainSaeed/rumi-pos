@@ -1,6 +1,9 @@
 // Factory data: the RUMI Café menu, settings and the first admin account.
 
-const KINZA = ['Kinza Cola', 'Kinza Cola Zero', 'Kinza Lemon Zero', 'Kinza Blackcurrant', 'Kinza Citrus'];
+// all Kinza flavours are one 0.300 item; burgers add with one tap (meal upgrade is optional, sauce choice removed)
+export const OLD_KINZA_IDS = ['kinza-cola', 'kinza-cola-zero', 'kinza-lemon-zero', 'kinza-blackcurrant', 'kinza-citrus'];
+export const KINZA_ITEM = { id: 'kinza', catId: 'drinks', name: 'Kinza (any flavour)', price: 300, desc: '', modGroups: [], soldOut: false };
+export const MEAL_OPTIONS = [{ id: 'meal-0', name: 'Make it a meal (fries + Kinza)', price: 500 }];
 
 export const DEFAULT_SETTINGS = {
   cafeName: 'RUMI Café',
@@ -21,7 +24,7 @@ export const DEFAULT_SETTINGS = {
 export function defaultMenu() {
   const item = (id, catId, name, price, desc = '', modGroups = []) =>
     ({ id, catId, name, price, desc, modGroups, soldOut: false });
-  const burger = ['meal', 'sauce'];
+  const burger = ['meal'];
   return {
     categories: [
       { id: 'beef', name: 'Beef Smash', icon: '🍔' },
@@ -32,19 +35,7 @@ export function defaultMenu() {
       { id: 'drinks', name: 'Drinks', icon: '🥤' },
     ],
     modGroups: [
-      {
-        id: 'meal', name: 'Make it a meal', hint: 'Adds fries + a drink — pick the drink', min: 0, max: 1,
-        options: KINZA.map((k, i) => ({ id: 'meal-' + i, name: 'Meal with ' + k, price: 500 })),
-      },
-      {
-        id: 'sauce', name: 'Choose your sauce', hint: '', min: 1, max: 1,
-        options: [
-          { id: 'sauce-sig', name: 'Rumi Signature (mild)', price: 0 },
-          { id: 'sauce-chip', name: 'Spicy Chipotle', price: 0 },
-          { id: 'sauce-cheese', name: 'Cheese', price: 0 },
-          { id: 'sauce-mush', name: 'Mushroom', price: 0 },
-        ],
-      },
+      { id: 'meal', name: 'Make it a meal', hint: 'Adds fries + a Kinza', min: 0, max: 1, options: MEAL_OPTIONS.map(o => ({ ...o })) },
     ],
     items: [
       item('rumi-classic', 'beef', 'Rumi Classic', 1800, '', burger),
@@ -64,7 +55,7 @@ export function defaultMenu() {
       item('plain-fries', 'snacks', 'Plain Fries with Sauce', 800),
       item('starter-box', 'snacks', 'Starter Box', 2000),
       item('water', 'drinks', 'Water', 100),
-      ...KINZA.map(k => item(k.toLowerCase().replace(/ /g, '-'), 'drinks', k, 300)),
+      { ...KINZA_ITEM },
     ],
   };
 }
