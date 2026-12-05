@@ -4,7 +4,8 @@ import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downl
 import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
 import { connect, disconnect, syncNow, syncState, isConfigured, rejectedList, onSync } from './sync.js';
-import { getCloud } from './store.js';
+import { getCloud, allOrders, allShifts, allPurchases, allLedger } from './store.js';
+import { goLive, goLiveDone, PRALIX_SUMMARY } from './golive.js';
 
 let tab = 'items', catFilter = 'all';
 
@@ -203,6 +204,12 @@ export function renderSettings(root) {
       <p id="bk-status" class="small"></p>
       <div class="btn-row"><button class="btn primary" id="bk-export">Download backup</button>
       <label class="btn ghost">Restore backup…<input type="file" id="bk-import" accept="application/json,.json" hidden></label></div></div>
+    <div class="card" id="golive-card"><h2>Start live use</h2>
+      ${goLiveDone() ? `<p class="ok-text">Done on ${fmtDateTime(goLiveDone())}: test data removed and the Pralix data for 1–5 December loaded.</p>` : `
+      <p class="muted">Removes every test sale (voided ones too), shift, purchase and money entry on this till, then loads what Pralix recorded
+        for 1–5 December: <b>${PRALIX_SUMMARY.sales} sales (${fmt(PRALIX_SUMMARY.salesTotal)})</b>, <b>${PRALIX_SUMMARY.purchases} purchases (${fmt(PRALIX_SUMMARY.purchasesTotal)})</b>
+        and Pralix's <b>${PRALIX_SUMMARY.heads} purchase heads</b>. Menu, staff and settings are kept. Download a backup first.</p>
+      <button class="btn danger" id="golive-go">Clear test data &amp; load Pralix…</button>`}</div>
     </div></div>`;
 
   $('#cafe-form', root).onsubmit = e => {
@@ -272,6 +279,13 @@ export function renderSettings(root) {
   };
   drawBk();
   $('#bk-export', root).onclick = async () => { downloadFile(`rumi-pos-backup-${dayKey()}.json`, await exportBackup()); toast('Backup downloaded'); drawBk(); };
+  $('#golive-go', root)?.addEventListener('click', async () => {
+    const n = { o: (await allOrders()).length, s: (await allShifts()).length, p: (await allPurchases()).length, l: (await allLedger()).length };
+    if (!(await confirmDialog('Clear test data?', `This permanently removes ${n.o} orders, ${n.s} shifts, ${n.p} purchases and ${n.l} money entries from this till, `
+      + `then loads ${PRALIX_SUMMARY.sales} Pralix sales and ${PRALIX_SUMMARY.purchases} Pralix purchases. It cannot be undone (except from a backup file).`, 'Clear & load', true))) return;
+    try { await goLive(S.user); toast('Test data removed, Pralix data loaded'); setTimeout(() => location.reload(), 800); }
+    catch (err) { toast(err.message || 'Could not finish', 'err'); }
+  });
   $('#bk-import', root).onchange = async e => {
     const file = e.target.files[0]; e.target.value = ''; if (!file) return;
     if (!(await confirmDialog('Restore backup?', `Replace ALL data on this device with “${file.name}”?`, 'Restore', true))) return;

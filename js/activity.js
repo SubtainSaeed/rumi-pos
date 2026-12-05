@@ -28,8 +28,9 @@ function val(f, v) {
 }
 
 function changeText(a) {
-  const ch = (a.changes || []).filter(c => a.action === 'change' || !blank(a.action === 'add' ? c.to : c.from));
-  const parts = ch.map(c => a.action === 'add' ? `${label(c.f)}: ${val(c.f, c.to)}` : a.action === 'remove' ? `${label(c.f)}: ${val(c.f, c.from)}`
+  const shows = a.action === 'add' || a.action === 'restore'; // a restore's details are plain facts (counts), like an add
+  const ch = (a.changes || []).filter(c => a.action === 'change' || !blank(shows ? c.to : c.from));
+  const parts = ch.map(c => shows ? `${label(c.f)}: ${val(c.f, c.to)}` : a.action === 'remove' ? `${label(c.f)}: ${val(c.f, c.from)}`
     : c.f === 'PIN' ? 'PIN changed' : `${label(c.f)}: ${val(c.f, c.from)} → ${val(c.f, c.to)}`);
   return parts.length > 6 ? parts.slice(0, 6).join(' · ') + ` · +${parts.length - 6} more` : parts.join(' · ');
 }

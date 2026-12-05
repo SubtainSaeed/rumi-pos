@@ -1,9 +1,9 @@
 // Offline support: precache the app shell, cache Google Fonts on first use.
-const VERSION = 'rumi-pos-v16';
+const VERSION = 'rumi-pos-v17';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ctx.js', 'js/util.js', 'js/store.js', 'js/defaults.js', 'js/calc.js', 'js/ui.js',
-  'js/print.js', 'js/sell.js', 'js/shift.js', 'js/orders.js', 'js/reports.js', 'js/purchases.js', 'js/money.js', 'js/audit.js', 'js/activity.js', 'js/sync.js', 'js/online.js', 'js/admin.js', 'js/remote.js', 'js/owner.js', 'js/kds.js', 'js/import.js', 'owner.html', 'kitchen.html', 'menu/js/config.js',
+  'js/print.js', 'js/sell.js', 'js/shift.js', 'js/orders.js', 'js/reports.js', 'js/purchases.js', 'js/money.js', 'js/audit.js', 'js/activity.js', 'js/golive.js', 'js/pralix-2026-12.js', 'js/sync.js', 'js/online.js', 'js/admin.js', 'js/remote.js', 'js/owner.js', 'js/kds.js', 'js/import.js', 'owner.html', 'kitchen.html', 'menu/js/config.js',
   'assets/logo-white.png', 'assets/logo-dark.png', 'assets/review-qr.svg', 'assets/icon-192.png', 'assets/icon-512.png',
 ];
 

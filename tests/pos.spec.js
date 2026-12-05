@@ -968,3 +968,42 @@ test('purchase without a photo can get one later; a non-photo file is refused', 
   await expect(page.locator('#toast')).toContainText('Receipt photo saved');
   await expect(page.locator('#p-list tbody tr').first()).toContainText('📎');
 });
+
+test('go-live: test data removed, Pralix 1–5 Dec loaded with its purchase heads, logged, once only', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); await pin(page, '2580'); await pin(page, '2580');
+  await top(page).locator('input[name=float]').fill('10.000');
+  await modalButton(page, 'Open shift');
+  // test data: a voided order and a purchase made while trying the app
+  await page.evaluate(async () => {
+    const st = await import('/js/store.js');
+    await st.putOrder({ id: crypto.randomUUID(), no: 1, day: '2026-12-01', status: 'void', voidReason: 'test', total: 10400, lines: [], payments: [] });
+    await st.putPurchase({ id: crypto.randomUUID(), day: '2026-12-01', headId: 'meat', description: 'test', amount: 500, method: 'cash_drawer', status: 'active' });
+  });
+  await page.locator('.nav [data-v=settings]').click();
+  await expect(page.locator('#golive-card')).toContainText('61 sales (OMR 295.300)');
+  await page.locator('#golive-go').click();
+  await expect(top(page)).toContainText('1 orders, 1 shifts, 1 purchases');
+  const reloaded = page.waitForEvent('load');
+  await modalButton(page, 'Clear & load');
+  await reloaded; // the till reloads so nothing old stays in memory (the open test shift)
+  const r = await page.evaluate(async () => {
+    const st = await import('/js/store.js');
+    const o = await st.allOrders(), p = await st.allPurchases(), ob = await st.outboxAll();
+    const cash = o.flatMap(x => x.payments).filter(x => x.method === 'cash').reduce((s, x) => s + x.amount, 0);
+    return { orders: o.length, sales: o.reduce((s, x) => s + x.total, 0), cash, void: o.filter(x => x.status !== 'paid').length,
+      purchases: p.length, spent: p.reduce((s, x) => s + x.amount, 0), shifts: (await st.allShifts()).length,
+      heads: st.getHeads().filter(h => h.id.startsWith('px-')).length, defaults: st.getHeads().filter(h => h.isDefault).length,
+      unknownHead: p.filter(x => !st.getHeads().some(h => h.id === x.headId)).length,
+      queued: ob.filter(e => e.kind === 'order').length + '/' + ob.filter(e => e.kind === 'purchase').length + '/' + ob.filter(e => e.kind === 'shift').length,
+      log: (await st.allActivity()).map(a => `${a.action}|${a.entity}|${a.name}`) };
+  });
+  expect(r).toMatchObject({ orders: 61, sales: 295300, cash: 4100, void: 0, purchases: 61, spent: 645910, shifts: 0, heads: 37, defaults: 14, unknownHead: 0, queued: '61/61/0' });
+  expect(r.log).toContain('restore|backup|Go-live: test data removed, Pralix 1–5 Dec loaded');
+  expect(r.log.filter(l => l.startsWith('add|purchase head|'))).toHaveLength(37);
+  await expect(page.locator('#shift-pill')).not.toHaveText('Shift open');
+  await page.locator('.nav [data-v=settings]').click();
+  await expect(page.locator('#golive-card')).toContainText('Done on');
+  await expect(page.locator('#golive-go')).toHaveCount(0);
+});

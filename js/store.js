@@ -239,6 +239,19 @@ export function fromCloudBackup(c) {
   };
 }
 
+/** Go-live: removes every sale, shift, purchase, money entry and receipt photo on this device (and any not yet sent),
+ *  then saves the given records. Config and the activity log are kept. Returns what was removed. */
+export async function replaceRecords({ orders = [], purchases = [] }) {
+  const STORES = ['orders', 'shifts', 'purchases', 'ledger', 'receipts'], KINDS = ['order', 'shift', 'purchase', 'ledger', 'receipt'];
+  const removed = { orders: (await allOrders()).length, shifts: (await allShifts()).length, purchases: (await allPurchases()).length, ledger: (await allLedger()).length };
+  for (const st of STORES) await tx(st, 'readwrite', s => { s.clear(); });
+  await tx('outbox', 'readwrite', s => { const r = s.getAll(); r.onsuccess = () => r.result.filter(e => KINDS.includes(e.kind)).forEach(e => s.delete(e.key)); });
+  for (const o of orders) await putOrder(o);
+  for (const p of purchases) await putPurchase(p);
+  notify('shifts'); notify('ledger');
+  return removed;
+}
+
 export async function importBackup(text) {
   let data = JSON.parse(text);
   if (data.app === 'rumi-cloud-backup') data = fromCloudBackup(data);
