@@ -724,6 +724,11 @@ test('money: transfer payment, Talabat day sales, deposit, payout, balances and 
     await expect(page.locator('#hours-form input[name=o5]')).toHaveValue('16:00');
     await expect(page.locator('#hours-form input[name=c5]')).toHaveValue('01:00');
     await expect(page.locator('#hours-form input[name=o1]')).toHaveValue('12:00');
+    // the hours table must sit inside its own card (a shared class name once pushed it over the card above)
+    const card = await page.locator('#hours-form').boundingBox(), tbl = await page.locator('#hours-form tbody').boundingBox();
+    expect(tbl.y).toBeGreaterThanOrEqual(card.y);
+    expect(tbl.y + tbl.height).toBeLessThanOrEqual(card.y + card.height);
+    await page.locator('#hours-form').screenshot({ path: path.join(__dirname, '..', 'test-results', 'hours-form.png') });
   });
 
   await test.step('after-midnight sales count for the previous business day', async () => {

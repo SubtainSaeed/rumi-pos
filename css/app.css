@@ -360,4 +360,4 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 .mb-chip.neg b { color: #b42318; }
 .mb-btn { border: 1px dashed var(--purple); cursor: pointer; font: inherit; text-align: left; }
 .table tr.is-void td { opacity: .5; text-decoration: line-through; }
-.table.hours td { padding: .25rem .4rem; } .table.hours input { min-height: 38px; }
+.hours-tbl td { padding: .25rem .4rem; } .hours-tbl input { min-height: 38px; }

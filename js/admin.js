@@ -162,7 +162,7 @@ export function renderSettings(root) {
       <p class="muted small">Included: the menu price stays the same and the VAT part is shown on the receipt. Not included: VAT is added on top.</p>
       <button class="btn primary">Save VAT</button></form>
     <form class="card form" id="hours-form"><h2>Opening hours</h2>
-      <table class="table hours"><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td>
+      <table class="table hours-tbl"><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td>
         <td><input type="time" name="o${i}" value="${esc(s.hours[i][0])}" aria-label="${d} opens"></td><td>–</td>
         <td><input type="time" name="c${i}" value="${esc(s.hours[i][1])}" aria-label="${d} closes"></td></tr>`).join('')}</tbody></table>
       <p class="muted small">A closing time earlier than the opening time means after midnight. Sales until 2 hours after the latest closing count for the day the shift started.</p>
