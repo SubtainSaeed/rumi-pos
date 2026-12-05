@@ -67,9 +67,10 @@ export async function ensureSeed() {
   if (!localStorage.getItem(LS.menu)) { saveMenu(defaultMenu()); localStorage.setItem(MENU_FIX, '1'); }
   if (!localStorage.getItem(MENU_FIX)) {
     const before = getMenu(), after = simplifyMenu(before);
-    writeCfg('menu', after); localStorage.setItem(MENU_FIX, '1');
     const changes = [...diffList('item', before.items, after.items), ...diffList('modifier group', before.modGroups, after.modGroups)];
+    // log first, then switch the menu: closing the app midway never leaves an unlogged change
     for (const e of changes) await addActivity({ ...e, staff: 'System update', staffId: 'system' });
+    writeCfg('menu', after); localStorage.setItem(MENU_FIX, '1');
   }
   if (getStaff().length === 0) {
     const { pin, ...rest } = DEFAULT_ADMIN;

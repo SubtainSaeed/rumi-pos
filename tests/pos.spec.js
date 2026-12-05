@@ -543,6 +543,7 @@ test('owner dashboard needs the authenticator code, then shows profit and backup
         expenses_by_head: [{ head: 'Meat & Chicken', amount: 12500 }], by_day: [{ day: '2026-12-05', sales: 50000, expenses: 12500 }], online_pending: 1,
         shift_diffs: [], last_backup: { at: new Date(Date.now() - 2 * 36e5).toISOString(), ok: true, detail: 'ok' } } });
     }
+    if (u.includes('/rest/v1/ledger?') && u.includes('kind=eq.talabat_settle')) return r.fulfill({ json: [{ amount: 4000 }, { amount: 1500 }] });
   });
   await page.goto('/owner.html');
   await page.locator('input[name=email]').fill('owner@example.com');
@@ -553,8 +554,9 @@ test('owner dashboard needs the authenticator code, then shows profit and backup
   await expect(page.locator('.form-error')).toContainText('Invalid');
   await page.locator('input[name=code]').fill('123456');
   await page.locator('button', { hasText: 'Verify' }).click();
-  await expect(page.locator('#o-profit')).toHaveText('OMR 37.500');
-  await expect(page.locator('#o-flow')).toHaveText('OMR 37.500');
+  await expect(page.locator('#o-talabat')).toHaveText('OMR 5.500');
+  await expect(page.locator('#o-profit')).toHaveText('OMR 43.000'); // 50 sales + 5.5 Talabat received − 12.5 expenses
+  await expect(page.locator('#o-flow')).toHaveText('OMR 43.000');
   await expect(page.locator('#o-backup')).toContainText('OK · 2 h ago');
   await page.screenshot({ path: path.join(shots, '9-owner-dashboard.png'), fullPage: true });
 });
@@ -598,6 +600,7 @@ test('historical import: CSV + XLSX parsed, validated, de-duplicated and reconci
       for (const x of b.p_rows) { if (seen.has(x.ref)) duplicates++; else { seen.add(x.ref); imported++; total += x.total; } }
       return r.fulfill({ json: { imported, duplicates, rejected: 0, total } });
     }
+    return r.fulfill({ json: [] }); // anything else (e.g. Talabat received list): empty
   });
   await page.goto('/owner.html');
   await page.locator('input[name=email]').fill('owner@example.com');
@@ -639,7 +642,7 @@ test('historical import: CSV + XLSX parsed, validated, de-duplicated and reconci
   expect(sent.at(-1).p_rows.find(x => x.ref === 'R-1003')).toMatchObject({ total: 1800, payMethod: 'card' });
 });
 
-test('money: transfer payment, Talabat day sales, deposit, payout, balances and no duplicates', async ({ page }) => {
+test('money: transfer payment, Talabat received, deposit, balances and no duplicates', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
@@ -659,29 +662,10 @@ test('money: transfer payment, Talabat day sales, deposit, payout, balances and 
     await top(page).locator('#pay-go').dblclick(); // a double tap records one sale only
     await expect(top(page)).toContainText('Transfer');
     await modalButton(page, 'New order');
-    await expect(bar('mb-transfer')).toHaveText('OMR 0.300');
+    await expect(page.locator('#mb-transfer, #mb-talabat, #mb-due')).toHaveCount(0); // bar shows cash, card, drawer, bank only
     await expect(bar('mb-cash')).toHaveText('OMR 0.000');
     await expect(bar('mb-bank')).toHaveText('OMR 0.300');
     await expect(bar('mb-drawer')).toHaveText('OMR 20.000');
-  });
-
-  await test.step('Talabat day sales: one figure per day, replacing needs confirmation', async () => {
-    await page.locator('#mb-talabat').click();
-    await top(page).locator('input[name=amount]').fill('12.000');
-    await modalButton(page, 'Save');
-    await expect(bar('mb-talabat')).toHaveText('OMR 12.000');
-    await expect(bar('mb-due')).toHaveText('OMR 12.000');
-    await page.locator('#mb-talabat').click();
-    await top(page).locator('input[name=amount]').fill('12.000');
-    await modalButton(page, 'Save');
-    await expect(page.locator('#toast')).toContainText('already');
-    await page.locator('#mb-talabat').click();
-    await top(page).locator('input[name=amount]').fill('13.000');
-    await modalButton(page, 'Save');
-    await expect(top(page)).toContainText('Replace with OMR 13.000');
-    await modalButton(page, 'Replace');
-    await expect(bar('mb-talabat')).toHaveText('OMR 13.000');
-    await expect(bar('mb-due')).toHaveText('OMR 13.000');
   });
 
   await test.step('deposit cash to bank; duplicate warning; cannot deposit more than the drawer', async () => {
@@ -699,15 +683,12 @@ test('money: transfer payment, Talabat day sales, deposit, payout, balances and 
     await modalButton(page, 'Cancel');
   });
 
-  await test.step('Talabat payout: bank up, amount owed down, cannot exceed what Talabat owes', async () => {
-    const payout = async (amt, fee) => { await page.locator('#mb-money').click(); await top(page).locator('[data-k=talabat_settle]').click();
-      await top(page).locator('input[name=amount]').fill(amt); await top(page).locator('input[name=fee]').fill(fee); await modalButton(page, 'Save'); };
-    await payout('20.000', '0');
-    await expect(top(page).locator('.form-error')).toContainText('Talabat only owes OMR 13.000');
-    await modalButton(page, 'Cancel');
-    await payout('11.000', '1.500');
-    await expect(bar('mb-due')).toHaveText('OMR 0.500');
+  await test.step('Talabat received: amount only, adds to the bank', async () => {
+    await page.locator('#mb-money').click(); await top(page).locator('[data-k=talabat_settle]').click();
+    await expect(top(page).locator('input')).toHaveCount(1); // nothing to fill but the amount
+    await top(page).locator('input[name=amount]').fill('11.000'); await modalButton(page, 'Save');
     await expect(bar('mb-bank')).toHaveText('OMR 16.300');
+    await expect(page.locator('#mb-money')).toBeVisible();
   });
 
   await test.step('shift and settings', async () => {
@@ -856,6 +837,7 @@ test('one-time menu update on an existing till: one Kinza item, burgers without 
     localStorage.setItem('rumi.menu', JSON.stringify(m)); localStorage.removeItem('rumi.menuFix1');
   });
   await page.reload();
+  await page.waitForFunction(() => localStorage.getItem('rumi.menuFix1') === '1');
   const m = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')));
   const drinks = m.items.filter(i => i.catId === 'drinks').map(i => `${i.name} ${i.price}`);
   expect(drinks).toEqual(['Water 100', 'Kinza (any flavour) 300', 'Kinza Citrus 350']); // a flavour the café re-priced is kept

@@ -48,7 +48,10 @@ async function mfa() {
 async function draw() {
   const { from, to } = rangeDates(range);
   const d = await s.rpc('dash_summary', { p_from: from, p_to: to });
-  const profit = d.sales + (d.talabat_sales || 0) - d.expenses, cashFlow = d.cash_in + d.card_in + (d.transfer_in || 0) - d.expenses;
+  // Talabat: only the money Talabat actually paid in is entered on the till
+  const tal = await s.get(`ledger?select=amount&kind=eq.talabat_settle&status=eq.active&day=gte.${from}&day=lte.${to}`).catch(() => []);
+  const talabatIn = (tal || []).reduce((t, x) => t + Number(x.amount), 0);
+  const profit = d.sales + talabatIn - d.expenses, cashFlow = d.cash_in + d.card_in + (d.transfer_in || 0) + talabatIn - d.expenses;
   const lb = d.last_backup, ageH = lb ? (Date.now() - new Date(lb.at)) / 36e5 : null;
   const backupOk = lb && lb.ok && ageH < 7;
   const max = Math.max(1, ...(d.by_day || []).map(x => Math.max(x.sales, x.expenses)));
@@ -61,12 +64,11 @@ async function draw() {
         <div class="kpi accent"><span>Net sales</span><b id="o-sales">${fmt(d.sales)}</b></div>
         <div class="kpi"><span>Orders</span><b>${d.orders}</b></div>
         <div class="kpi"><span>Expenses</span><b id="o-exp">${fmt(d.expenses)}</b></div>
-        <div class="kpi ${profit < 0 ? 'bad' : 'good'}"><span>Profit (sales + Talabat − expenses)</span><b id="o-profit">${fmt(profit)}</b></div>
+        <div class="kpi ${profit < 0 ? 'bad' : 'good'}"><span>Profit (sales + Talabat received − expenses)</span><b id="o-profit">${fmt(profit)}</b></div>
         <div class="kpi"><span>Cash in</span><b>${fmt(d.cash_in)}</b></div>
         <div class="kpi"><span>Card in</span><b>${fmt(d.card_in)}</b></div>
         <div class="kpi"><span>Transfer in</span><b id="o-transfer">${fmt(d.transfer_in || 0)}</b></div>
-        <div class="kpi"><span>Talabat sales</span><b id="o-talabat">${fmt(d.talabat_sales || 0)}</b></div>
-        <div class="kpi"><span>Talabat still owes</span><b id="o-tdue">${fmt(d.talabat_due || 0)}</b></div>
+        <div class="kpi"><span>Talabat received</span><b id="o-talabat">${fmt(talabatIn)}</b></div>
         <div class="kpi ${d.bank < 0 ? 'bad' : ''}"><span>Bank (calculated)</span><b id="o-bank">${fmt(d.bank || 0)}</b></div>
         <div class="kpi ${cashFlow < 0 ? 'bad' : ''}"><span>Net cash flow</span><b id="o-flow">${fmt(cashFlow)}</b></div>
         <div class="kpi"><span>Refunds / voids</span><b>${fmt(d.refunds)} / ${fmt(d.voids)}</b></div>

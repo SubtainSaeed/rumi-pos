@@ -70,8 +70,8 @@ export function summarize(orders) {
   };
 }
 
-// ---------------- money: drawer, bank, Talabat ----------------
-// Ledger kinds: talabat_sale (day total), talabat_settle (payout received in bank + fee kept by Talabat),
+// ---------------- money: drawer, bank ----------------
+// Ledger kinds: talabat_settle (money Talabat paid into the bank; old talabat_sale day totals are history only),
 // deposit (drawer → bank), cash_out (cash taken from drawer), bank_out (money taken from bank).
 const DRAWER_OUT = ['deposit', 'cash_out'];
 const sumBy = (arr, f = x => x.amount) => arr.reduce((s, x) => s + f(x), 0);
@@ -93,9 +93,8 @@ export function balances({ orders, purchases, ledger, shift, settings, today }) 
     + sumBy(paid.filter(since), o => cardPart(o) + transferPart(o)) + L('deposit', undefined, since) + L('talabat_settle', undefined, since)
     - sumBy(purchases.filter(p => p.status === 'active' && (p.method === 'bank' || p.method === 'card') && since(p))) - L('bank_out', undefined, since);
   return {
-    today: { cash: sumBy(td, cashPart), card: sumBy(td, cardPart), transfer: sumBy(td, transferPart), talabat: L('talabat_sale', undefined, x => x.day === today) },
+    today: { cash: sumBy(td, cashPart), card: sumBy(td, cardPart) },
     drawer: shift ? drawerCash(shift, orders, purchases, ledger).expected : null,
     bank,
-    talabatDue: L('talabat_sale') - L('talabat_settle', x => x.amount + (x.fee || 0)),
   };
 }
