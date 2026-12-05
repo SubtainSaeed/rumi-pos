@@ -1,5 +1,5 @@
 // App shell: login, navigation, clock, service worker.
-import { S, isAdmin, reloadConfig } from './ctx.js';
+import { S, isAdmin, reloadConfig, checkPin } from './ctx.js';
 import { ensureSeed, getStaff, saveStaff, protectStorage, lastBackupAt, allOrders } from './store.js';
 import { esc, hashPin } from './util.js';
 import { $, h, toast, pinPrompt, openModal } from './ui.js';
@@ -45,7 +45,7 @@ function showLogin() {
     const st = getStaff().find(x => x.id === id);
     const pin = await pinPrompt(`Hello, ${st.name}`, 'Enter your PIN');
     if (!pin) return;
-    if (st.pinHash !== await hashPin(pin)) { toast('Wrong PIN', 'err'); return; }
+    if (!(await checkPin(st, pin))) return;
     if (st.mustChange) {
       const np = await newPinDialog('Choose your new PIN');
       if (!np) { toast('You need a new PIN to continue', 'err'); return; }
@@ -130,7 +130,7 @@ function userMenu() {
     if (a === 'pin') {
       const cur = await pinPrompt('Current PIN');
       if (!cur) return;
-      if (S.user.pinHash !== await hashPin(cur)) { toast('Wrong PIN', 'err'); return; }
+      if (!(await checkPin(S.user, cur))) return;
       const np = await newPinDialog('Choose your new PIN');
       if (!np) return;
       const all = getStaff(), me = all.find(x => x.id === S.user.id);
@@ -138,6 +138,16 @@ function userMenu() {
     }
   };
 }
+
+// Auto-lock an unattended till after 10 minutes (the kitchen screen stays open).
+let lastActivity = Date.now();
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true }));
+setInterval(() => {
+  if (S.user && S.view !== 'kitchen' && Date.now() - lastActivity > 10 * 60e3) {
+    document.querySelectorAll('.modal-back').forEach(m => m.remove());
+    showLogin();
+  }
+}, 30e3);
 
 const online = () => { const o = $('#offline'); if (o) o.hidden = navigator.onLine; };
 addEventListener('online', online); addEventListener('offline', online);

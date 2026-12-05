@@ -44,7 +44,26 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-export async function hashPin(pin) {
+const PBKDF2_ITER = 100000;
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+
+/** Salted, slow PIN hash: "pbkdf2$<iter>$<salt>$<hash>". */
+export async function hashPin(pin, salt) {
+  salt = salt || hex(crypto.getRandomValues(new Uint8Array(16)));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: PBKDF2_ITER }, key, 256);
+  return `pbkdf2$${PBKDF2_ITER}$${salt}$${hex(bits)}`;
+}
+
+/** Checks a PIN against a stored hash (new PBKDF2 format or the v1 SHA-256 format). */
+export async function verifyPinHash(pin, stored) {
+  if (!stored) return false;
+  if (stored.startsWith('pbkdf2$')) return (await hashPin(pin, stored.split('$')[2])) === stored;
+  return (await legacyHashPin(pin)) === stored;
+}
+export const isLegacyHash = stored => !String(stored).startsWith('pbkdf2$');
+
+async function legacyHashPin(pin) {
   const data = new TextEncoder().encode('rumi-pos:' + pin);
   if (crypto.subtle) {
     const buf = await crypto.subtle.digest('SHA-256', data);

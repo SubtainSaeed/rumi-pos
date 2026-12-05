@@ -1,6 +1,6 @@
 // Admin: menu manager and settings (café info, VAT, staff, backup, reset).
 import { S, reloadConfig, requireAdmin } from './ctx.js';
-import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, downloadFile, dayKey, fmtDateTime } from './util.js';
+import { fmt, esc, uid, slug, parseOMR, toOMRText, hashPin, verifyPinHash, downloadFile, dayKey, fmtDateTime } from './util.js';
 import { saveMenu, saveSettings, getStaff, saveStaff, exportBackup, importBackup, resetAll, lastBackupAt, isStorageProtected } from './store.js';
 import { $, $$, h, toast, formDialog, confirmDialog, openModal, pinPrompt, fieldHtml } from './ui.js';
 
@@ -24,7 +24,7 @@ export function renderMenu(root) {
   } else if (tab === 'cats') {
     content = `<div class="toolbar"><span class="muted">Order here = order of the tabs on the sell screen.</span><button class="btn primary" id="c-add">+ Add category</button></div>
       <table class="table"><thead><tr><th>Icon</th><th>Name</th><th class="num">Items</th><th></th></tr></thead><tbody>
-      ${m.categories.map((c, i) => `<tr data-id="${c.id}"><td class="emoji">${c.icon || ''}</td><td><b>${esc(c.name)}</b></td><td class="num">${m.items.filter(x => x.catId === c.id).length}</td>
+      ${m.categories.map((c, i) => `<tr data-id="${c.id}"><td class="emoji">${esc(c.icon || '')}</td><td><b>${esc(c.name)}</b></td><td class="num">${m.items.filter(x => x.catId === c.id).length}</td>
         <td class="right"><button class="btn small ghost" data-act="up" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button> <button class="btn small ghost" data-act="down" ${i === m.categories.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
         <button class="btn small ghost" data-act="edit">Edit</button> <button class="btn small ghost danger" data-act="del">Delete</button></td></tr>`).join('')}
       </tbody></table>`;
@@ -226,7 +226,8 @@ export async function newPinDialog(title) {
     const a = await pinPrompt(title, 'Choose a 4–6 digit PIN');
     if (!a) return null;
     if (a === '1234') { toast('Please choose a PIN other than 1234', 'err'); continue; }
-    if (await (async () => { const hsh = await hashPin(a); return getStaff().some(st => st.pinHash === hsh); })()) { toast('That PIN is already used by someone', 'err'); continue; }
+    let used = false; for (const st of getStaff()) if (await verifyPinHash(a, st.pinHash)) { used = true; break; }
+    if (used) { toast('That PIN is already used by someone', 'err'); continue; }
     const b = await pinPrompt('Repeat the new PIN');
     if (!b) return null;
     if (a === b) return a;

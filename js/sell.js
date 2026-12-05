@@ -38,7 +38,7 @@ export function renderSell(root) {
 function drawTabs() {
   const el = $('.cat-tabs');
   const cats = [{ id: 'all', name: 'All', icon: '✨' }, ...S.menu.categories];
-  el.innerHTML = cats.map(c => `<button role="tab" class="tab ${c.id === activeCat ? 'active' : ''}" data-cat="${c.id}" aria-selected="${c.id === activeCat}"><span aria-hidden="true">${c.icon || ''}</span> ${esc(c.name)}</button>`).join('');
+  el.innerHTML = cats.map(c => `<button role="tab" class="tab ${c.id === activeCat ? 'active' : ''}" data-cat="${c.id}" aria-selected="${c.id === activeCat}"><span aria-hidden="true">${esc(c.icon || '')}</span> ${esc(c.name)}</button>`).join('');
   el.onclick = e => {
     const b = e.target.closest('[data-cat]'); if (!b) return;
     activeCat = b.dataset.cat; drawTabs(); drawGrid();
@@ -51,7 +51,7 @@ function drawGrid() {
   const items = S.menu.items.filter(i => (activeCat === 'all' || i.catId === activeCat) && (!q || i.name.toLowerCase().includes(q) || (i.desc || '').toLowerCase().includes(q)));
   const grid = $('#grid');
   grid.innerHTML = items.length ? items.map(i => `<button class="tile ${i.soldOut ? 'soldout' : ''}" data-id="${i.id}" ${i.soldOut ? 'aria-disabled="true"' : ''}>
-      <span class="tile-icon" aria-hidden="true">${catMap[i.catId]?.icon || '🍽️'}</span>
+      <span class="tile-icon" aria-hidden="true">${esc(catMap[i.catId]?.icon || '🍽️')}</span>
       <span class="tile-name">${esc(i.name)}</span>
       ${i.desc ? `<span class="tile-desc">${esc(i.desc)}</span>` : ''}
       <span class="tile-price">${i.soldOut ? 'Sold out' : fmt(i.price)}</span>

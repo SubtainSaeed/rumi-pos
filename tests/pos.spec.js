@@ -237,3 +237,18 @@ test('money maths has no floating point errors', async ({ page }) => {
   });
   expect(r).toEqual({ a: 'OMR 0.300', b: 900, c: 'OMR 0.238', d: 'OMR 5.250', e: '-OMR 0.300' });
 });
+
+test('PIN lockout after 5 wrong tries, and PBKDF2 hashes', async ({ page }) => {
+  await page.goto('/');
+  for (let i = 0; i < 5; i++) {
+    await page.locator('.staff-tile').first().click();
+    await pin(page, '9999');
+  }
+  await expect(page.locator('#toast')).toContainText('Too many wrong PINs');
+  await page.locator('.staff-tile').first().click();
+  await pin(page, '1234'); // correct PIN is refused while locked
+  await expect(page.locator('#toast')).toContainText('Too many wrong PINs');
+  await expect(page.locator('.login')).toBeVisible();
+  const h = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.staff'))[0].pinHash);
+  expect(h).toMatch(/^pbkdf2\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+});
