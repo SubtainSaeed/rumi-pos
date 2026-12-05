@@ -4,6 +4,17 @@
 export const OLD_KINZA_IDS = ['kinza-cola', 'kinza-cola-zero', 'kinza-lemon-zero', 'kinza-blackcurrant', 'kinza-citrus'];
 export const KINZA_ITEM = { id: 'kinza', catId: 'drinks', name: 'Kinza (any flavour)', price: 300, desc: '', modGroups: [], soldOut: false };
 export const MEAL_OPTIONS = [{ id: 'meal-0', name: 'Make it a meal (fries + Kinza)', price: 500 }];
+// items the café sells on its old till (Pralix) that the first menu missed; added once to existing tills too
+export const EXTRA_ITEMS = [
+  ['zingeratha-wrap', 'wraps', 'Zingeratha Wrap', 1200, 'Wrap only (the Twister comes with fries & Kinza)'],
+  ['sandos-sandwich', 'snacks', 'Sandos Sandwich', 599],
+  ['dip-sauce', 'snacks', 'Dip Sauce', 100],
+  ['rumi-tea', 'drinks', 'Rumi Signature Tea', 200],
+  ['peach-ice-tea', 'drinks', 'Peach Ice Tea', 1500],
+  ['hibiscus-berries', 'drinks', 'Hibiscus Mixed Berries', 1500],
+  ['shake', 'drinks', 'Shake', 1000],
+  ['fresh-juice', 'drinks', 'Fresh Juice', 800],
+].map(([id, catId, name, price, desc = '']) => ({ id, catId, name, price, desc, modGroups: [], soldOut: false }));
 
 export const DEFAULT_SETTINGS = {
   cafeName: 'RUMI Café',
@@ -25,6 +36,7 @@ export function defaultMenu() {
   const item = (id, catId, name, price, desc = '', modGroups = []) =>
     ({ id, catId, name, price, desc, modGroups, soldOut: false });
   const burger = ['meal'];
+  const CAT_ORDER = ['beef', 'chicken', 'wraps', 'meals', 'snacks', 'drinks'];
   return {
     categories: [
       { id: 'beef', name: 'Beef Smash', icon: '🍔' },
@@ -56,7 +68,8 @@ export function defaultMenu() {
       item('starter-box', 'snacks', 'Starter Box', 2000),
       item('water', 'drinks', 'Water', 100),
       { ...KINZA_ITEM },
-    ],
+    ].concat(EXTRA_ITEMS.map(i => ({ ...i })))
+      .sort((a, b) => CAT_ORDER.indexOf(a.catId) - CAT_ORDER.indexOf(b.catId)),
   };
 }
 

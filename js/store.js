@@ -1,5 +1,5 @@
 // Persistence: settings / staff / menu in localStorage, orders / shifts in IndexedDB.
-import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS, OLD_KINZA_IDS, KINZA_ITEM, MEAL_OPTIONS } from './defaults.js';
+import { DEFAULT_SETTINGS, defaultMenu, DEFAULT_ADMIN, DEFAULT_HEADS, OLD_KINZA_IDS, KINZA_ITEM, MEAL_OPTIONS, EXTRA_ITEMS } from './defaults.js';
 import { hashPin, bizDay, uid } from './util.js';
 import { diffList, diffObject } from './audit.js';
 
@@ -62,15 +62,27 @@ export function simplifyMenu(m) {
     .map(g => g.id === 'meal' && g.options.every(o => /^Meal with Kinza/.test(o.name)) ? { ...g, hint: 'Adds fries + a Kinza', options: MEAL_OPTIONS.map(o => ({ ...o })) } : g);
   return { ...m, items, modGroups };
 }
-const MENU_FIX = 'rumi.menuFix1';
+/** Adds the items from the old till that are missing (matched by id or name); each goes after its category's last item. */
+export function addExtraItems(m) {
+  const items = [...m.items], has = i => items.some(x => x.id === i.id || x.name.trim().toLowerCase() === i.name.toLowerCase());
+  for (const e of EXTRA_ITEMS) {
+    if (has(e)) continue;
+    const catId = m.categories.some(c => c.id === e.catId) ? e.catId : m.categories[0]?.id;
+    const last = items.map(i => i.catId).lastIndexOf(catId);
+    items.splice(last < 0 ? items.length : last + 1, 0, { ...e, catId });
+  }
+  return { ...m, items };
+}
+const MENU_FIXES = [['rumi.menuFix1', simplifyMenu], ['rumi.menuFix2', addExtraItems]];
 export async function ensureSeed() {
-  if (!localStorage.getItem(LS.menu)) { saveMenu(defaultMenu()); localStorage.setItem(MENU_FIX, '1'); }
-  if (!localStorage.getItem(MENU_FIX)) {
-    const before = getMenu(), after = simplifyMenu(before);
+  if (!localStorage.getItem(LS.menu)) { saveMenu(defaultMenu()); for (const [k] of MENU_FIXES) localStorage.setItem(k, '1'); }
+  for (const [key, fix] of MENU_FIXES) {
+    if (localStorage.getItem(key)) continue;
+    const before = getMenu(), after = fix(before);
     const changes = [...diffList('item', before.items, after.items), ...diffList('modifier group', before.modGroups, after.modGroups)];
     // log first, then switch the menu: closing the app midway never leaves an unlogged change
     for (const e of changes) await addActivity({ ...e, staff: 'System update', staffId: 'system' });
-    writeCfg('menu', after); localStorage.setItem(MENU_FIX, '1');
+    writeCfg('menu', after); localStorage.setItem(key, '1');
   }
   if (getStaff().length === 0) {
     const { pin, ...rest } = DEFAULT_ADMIN;

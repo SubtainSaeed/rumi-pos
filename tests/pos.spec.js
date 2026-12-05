@@ -824,6 +824,34 @@ test('staff: super admin manages admins, and every change shows who did it in Ac
   expect(errors).toEqual([]);
 });
 
+test('second menu update adds the old-till items once, keeps the café own edits, logged in Activity', async ({ page }) => {
+  await page.goto('/');
+  const fresh = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')).items.map(i => `${i.name} ${i.price}`));
+  expect(fresh).toEqual(expect.arrayContaining(['Shake 1000', 'Fresh Juice 800', 'Rumi Signature Tea 200', 'Zingeratha Wrap 1200', 'Sandos Sandwich 599']));
+  // a till from before this update: no extra items, the café renamed tea itself and re-priced cheese balls
+  await page.evaluate(async () => {
+    const { EXTRA_ITEMS } = await import('/js/defaults.js');
+    const m = JSON.parse(localStorage.getItem('rumi.menu'));
+    m.items = m.items.filter(i => !EXTRA_ITEMS.some(e => e.id === i.id))
+      .map(i => i.id === 'cheese-chilli-balls' ? { ...i, price: 1200 } : i)
+      .concat({ id: 'my-tea', catId: 'drinks', name: 'rumi signature tea', price: 250, desc: '', modGroups: [], soldOut: false });
+    localStorage.setItem('rumi.menu', JSON.stringify(m)); localStorage.removeItem('rumi.menuFix2');
+  });
+  await page.reload();
+  await page.waitForFunction(() => localStorage.getItem('rumi.menuFix2') === '1');
+  const m = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')));
+  const names = m.items.map(i => i.name);
+  expect(names.filter(n => /signature tea/i.test(n))).toEqual(['rumi signature tea']); // not added twice
+  expect(m.items.find(i => i.id === 'cheese-chilli-balls').price).toBe(1200);
+  expect(m.items.find(i => i.id === 'shake')).toMatchObject({ catId: 'drinks', price: 1000 });
+  expect(names.indexOf('Zingeratha Wrap')).toBe(names.indexOf('Zingeratha Twister') + 1);
+  await page.reload(); // runs only once
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')).items.length)).toBe(m.items.length);
+  const log = await page.evaluate(async () => (await (await import('/js/store.js')).allActivity()).map(a => `${a.staff}|${a.action}|${a.name}`));
+  expect(log).toContain('System update|add|Shake');
+  expect(log.filter(l => l.startsWith('System update|add|'))).toHaveLength(7);
+});
+
 test('one-time menu update on an existing till: one Kinza item, burgers without the sauce step, logged in Activity', async ({ page }) => {
   await page.goto('/');
   // a till set up before the update: old menu saved, update not yet run
@@ -840,7 +868,7 @@ test('one-time menu update on an existing till: one Kinza item, burgers without 
   await page.waitForFunction(() => localStorage.getItem('rumi.menuFix1') === '1');
   const m = await page.evaluate(() => JSON.parse(localStorage.getItem('rumi.menu')));
   const drinks = m.items.filter(i => i.catId === 'drinks').map(i => `${i.name} ${i.price}`);
-  expect(drinks).toEqual(['Water 100', 'Kinza (any flavour) 300', 'Kinza Citrus 350']); // a flavour the café re-priced is kept
+  expect(drinks).toEqual(['Water 100', 'Rumi Signature Tea 200', 'Peach Ice Tea 1500', 'Hibiscus Mixed Berries 1500', 'Shake 1000', 'Fresh Juice 800', 'Kinza (any flavour) 300', 'Kinza Citrus 350']); // a flavour the café re-priced is kept
   expect(m.items.filter(i => i.catId === 'beef').every(i => i.modGroups.join() === 'meal')).toBe(true);
   expect(m.modGroups.map(g => g.id)).toEqual(['meal']);
   expect(m.modGroups[0].options.map(o => o.name)).toEqual(['Make it a meal (fries + Kinza)']);
